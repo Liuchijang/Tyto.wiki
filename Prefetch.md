@@ -107,7 +107,7 @@ shapes: one row per program with eight timestamp columns, and one row per execut
 | 3 | `PrefetchHash` | 8 hex digits: the path hash stored inside the record | the record did not parse |
 | 4 | `HashMatchesFileName` | `true` if that hash equals the one in the file name. The format description states the two "should correspond" [2] | the record did not parse |
 | 5 | `Version` | format version — see the table in 1.2 | the record did not parse |
-| 6 | `FieldLayout` | which field layout validated. `30v2` is the 212-byte variant 2 of the published version-30 file information structure [2]; `30` is the alternative shape, whose run-time array sits 8 bytes earlier | the record did not parse |
+| 6 | `FieldLayout` | which shape the record was read as. The name is the version plus the variant where a version has more than one: `30v2` and `31v2` are the 212-byte variant 2 of the published version-30 file information structure, `30v1` the 220-byte variant 1, which keeps its run count 8 bytes further in [2]. The record states which by declaring its block size, so this column reports rather than guesses. A value naming a different version than column 5 means the record declared a shape that version is not known to have, and was read through the layout that matches it | the record did not parse |
 | 7 | `Compressed` | `true` if the file was a `MAM` / XPRESS Huffman container, which is the normal case from Windows 10 (1.2) | the record did not parse |
 | 8 | `DeclaredRecordSize` | the file size field in the record's own header [2] | the record did not parse |
 | 9 | `ParsedRecordSize` | bytes actually decompressed and read. A mismatch with column 8 means the record's declared size disagrees with the bytes present | the record did not parse |
@@ -232,16 +232,20 @@ describes the run rather than the evidence.
 
 ## 5. Verification status
 
-**Only format version 30 has been verified against real artifacts.** Versions 17, 23,
-26 and 31 are implemented from the published format description [2] and covered only
-by synthetic test fixtures, which is a weaker guarantee: if your output reports one of
-those versions, treat the field-level values as unconfirmed.
+**Format versions 30 and 31 have been verified against real artifacts.** 241 files
+from a Windows 10 host all read as variant 2, and 441 from a Windows 11 host read the
+same way with the record's own hash matching the one in the file name on all 441 —
+which is an independent check on the header parse, since the two values are produced
+separately.
 
-Two shapes in that specification are not currently matched by a field layout: version
-26, and the 220-byte variant 1 of version 30. Both place the run count 8 bytes later
-than the variant Tyto has verified [2]. A record in either shape is expected to come
-back as a `ParseError` row rather than as wrong values, but it will not come back
-correctly.
+**Versions 17, 23 and 26 are implemented from the published format description [2] and
+covered only by synthetic test fixtures**, which is a weaker guarantee: if your output
+reports one of those versions, treat the field-level values as unconfirmed. Every shape
+the specification describes now has a field layout, including the 220-byte variant 1 of
+version 30, but only the two above have been read off a real disk.
+
+A record whose shape cannot be identified at all comes back as a `ParseError` row
+carrying its file name and the reason, never as a row of plausible-looking values.
 
 ## 6. References
 

@@ -159,6 +159,11 @@ This is also how a real finding surfaces: a file collected at its correct size w
 bytes are all zero — an image an endpoint security product blocked — appears as such a
 row, and `manifest.json` flags it `zero_filled`.
 
+That flag is set by the copy every collector shares, which is not the route the three
+NTFS artifacts take: `$MFT`, `$UsnJrnl:$J` and `$Secure:$SDS` are read straight off the
+volume, so they are **not** covered by the check. An absent `zero_filled` on one of
+those means the question was not asked, not that the answer was no.
+
 ### Every artifact is hashed on the way out
 
 `manifest.json` records a SHA-256 per collected file, taken from the bytes as they were
