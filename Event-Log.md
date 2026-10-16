@@ -106,6 +106,13 @@ analyzing the same run into a deep output directory lost 4 logs and 2,463 events
 Numbering the staged copies restored the output byte-for-byte. Nothing downstream sees
 the number, because `SourceFile` is written from the original name.
 
+Since 2026-10-16 the parser no longer goes through .NET's path APIs at all: the source,
+the staged copy and the CSV are opened through Win32 with extended-length (`\\?\`)
+paths, so the output directory's depth does not matter. *Measured:* before, an `-o`
+197 characters deep failed the analyzer outright, because the CSV's own path passed
+260; with a 314-character `-o` all 18 analyzers succeed and their 51 CSVs are
+byte-for-byte identical to a short `-o`.
+
 ---
 
 ## 2. Tyto results
@@ -125,7 +132,7 @@ One file, one row per event: `eventlog_records.csv`.
 | 9 | `ThreadId` | thread id within that provider [1] | the record carries none |
 | 10 | `MachineName` | the computer the event was logged on [1] | the record carries none |
 | 11 | `UserId` | SID of the account whose context published the event [1] | the record carries none — common |
-| 12 | `Message` | **always empty** — see note 6 | always |
+| 12 | `Message` | the event's own data fields as `Name=Value` pairs separated by a pipe — **not** the sentence Event Viewer shows; see note 6 | the event carries no EventData or UserData |
 
 ### Reading it
 
@@ -135,8 +142,11 @@ One file, one row per event: `eventlog_records.csv`.
 2. **`ProcessId` is the provider's process, not the event's subject.** Microsoft
    defines it as "the process identifier for the event provider that logged this
    event" [1]. For a process-creation event the process being described is in the
-   event's own data, not in this column — which this CSV does not carry (note 6). Do
-   not join column 8 to a process list expecting the subject.
+   event's own data, not in this column — it is in `Message` (note 6). *Measured:* a
+   4624 with `ProcessId` 1408 here carried `ProcessId=0x564 |
+   ProcessName=C:\Windows\System32\services.exe` in `Message` — the process that
+   requested the logon, which is not the provider. Do not join column 8 to a process
+   list expecting the subject.
 3. **`UserId` is often empty, and that is not an error.** It is "the security
    descriptor of the user whose context is used to publish the event" [1] — many
    providers publish as a service account or record no context at all. *Measured on a
@@ -146,14 +156,31 @@ One file, one row per event: `eventlog_records.csv`.
    it, so filtering for "errors" by level excludes most of the Security log.
 5. **`Level<n>` is a provider-defined level** (1.3), not a parse failure. The number is
    the raw level value.
-6. **`Message` is empty on every row.** The human-readable description is not
-   extracted. Rendering it requires resolving the provider's message-table resources
-   per event, which is slow and — more importantly for evidence — depends on the
-   provider being installed **on the machine doing the parsing**, so an offline
-   analysis would produce different text from a live one for the same event. The
-   event's structured data fields are likewise not extracted; this CSV is an index of
-   *which* events occurred, and the full detail of a specific event needs the original
-   `.evtx`, which the run still holds.
+6. **`Message` is the event's data, not its description.** It holds the fields the
+   record itself stores — its `EventData` or `UserData` — as `Name=Value` pairs
+   separated by ` | `, e.g. for a 4624:
+   `SubjectUserSid=S-1-5-18 | ... | TargetUserName=SYSTEM | ... | LogonType=5 | ...`.
+   - Fields appear in the order the event stores them, with every value exactly as
+     logged: `-` and empty values stay, and multi-line values (a 4672's
+     `PrivilegeList`, a PowerShell 4104's script block) keep their line breaks, so a
+     cell can span lines.
+   - Classic events whose fields have no name are numbered by position: `Data[0]`,
+     `Data[1]`, …
+   - For `UserData`, each field is named after its XML element.
+   - Values may themselves contain ` | ` or `=`; split on the field names you expect,
+     not blindly on the separator.
+   - Empty when the event carries no data fields — *measured:* 18,875 of 361,508 rows
+     on a real host.
+   - `(event data unreadable: <reason>)` when the record could not be rendered — the
+     row is kept.
+
+   The human-readable sentence Event Viewer shows is **not** produced. It is that
+   provider's message template filled with these same fields, and rendering it
+   resolves the template from the provider's message-table resources per event —
+   slow, and resolved against the providers installed **on the machine doing the
+   parsing**, so an offline analysis would produce different text, or none, from a
+   live one for the same event. The fields here come only from the `.evtx`, so live
+   and offline output are identical.
 7. **`RecordId` is per log, and gaps are meaningful.** Record numbers increase within
    a channel; a gap where none should be is worth noticing, though normal rollover
    also produces one.
@@ -190,9 +217,9 @@ of channels in one run.
 
 Limits worth stating:
 
-- **`Message` and the event's structured data are not extracted** (note 6). This CSV
-  answers *which* events exist; the detail of a given event is in the collected
-  `.evtx`.
+- **`Message` is the event's data fields, not Event Viewer's rendered sentence**
+  (note 6). *Measured* on 361,508 events from 386 logs: 342,633 carry fields, the rest
+  have none, 0 unreadable.
 - **Parsing goes through the Windows Event Log API, not a standalone EVTX reader.** So
   this analyzer runs on Windows only, and a log the API refuses is skipped and named
   rather than parsed another way.
@@ -201,7 +228,7 @@ Limits worth stating:
 
 ## 6. References
 
-1. Microsoft, [*EventRecord Class*](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.eventing.reader.eventrecord) — the definition of every property this CSV reports, including the wording that `ProcessId` and `ThreadId` belong to the provider, and `FormatDescription()` for the message text.
+1. Microsoft, [*EventRecord Class*](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.eventing.reader.eventrecord) — the definition of every property this CSV reports, including the wording that `ProcessId` and `ThreadId` belong to the provider, `ToXml()`, the source of `Message`, and `FormatDescription()`, the rendered text this CSV does not produce.
 
 2. Microsoft, [*LevelType Complex Type*](https://learn.microsoft.com/en-us/windows/win32/wes/eventmanifestschema-leveltype-complextype) — the predefined level values and their meanings, and the 16–255 range reserved for provider-defined levels.
 
