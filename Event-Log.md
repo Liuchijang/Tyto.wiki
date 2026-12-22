@@ -212,8 +212,8 @@ elsewhere, and neither joinable against the RFC3339 the rest of the run writes.
 
 ## 5. Verification status
 
-Verified against real `.evtx` files collected from Windows 10 hosts, across hundreds
-of channels in one run.
+Verified against real `.evtx` files collected from Windows 10 and Windows 11 hosts, across
+hundreds of channels in one run. The row counts match the event counts in the files.
 
 Limits worth stating:
 
@@ -223,8 +223,8 @@ Limits worth stating:
 - **Parsing goes through the Windows Event Log API, not a standalone EVTX reader.** So
   this analyzer runs on Windows only, and a log the API refuses is skipped and named
   rather than parsed another way.
-- **A log that cannot be staged contributes no rows** (1.4), and the run summary says
-  which.
+- **A log that is missing or short is named in the run summary**: one that could not be
+  collected, could not be staged (1.4), would not open, or stopped partway.
 
 ## 6. References
 

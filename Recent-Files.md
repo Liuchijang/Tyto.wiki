@@ -89,7 +89,8 @@ One file, one row per shell link.
 
 1. **Columns 4 and 5 are what this artifact adds.** Every other column describes the
    *target*; these two describe the user's contact with it. Equal values mean the
-   document was opened once.
+   document was opened once. A link created *after* it was modified (72 of 5,527 on one
+   host) was copied here from somewhere else, so its creation time dates the copy.
 2. **A row is evidence a document was opened, not that it still exists.** The link
    survives the file. Check `TargetIDAbsolutePath` against `mft_parser` for whether the
    file is still on the volume.
@@ -130,8 +131,8 @@ measurement without being one.
 
 ## 5. Verification status
 
-Verified against real collected profiles from Windows 10 hosts: every link parsed
-without a warning, and where the two independent path routes both resolve they agree
+Verified against real collected profiles from Windows 10 hosts: every link parsed,
+and where the two independent path routes both resolve they agree
 (note 5).
 
 One limit worth stating: **the copy does not preserve file times**, and this is

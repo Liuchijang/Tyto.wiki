@@ -80,7 +80,7 @@ was installed as of the last appraiser run. [2]
 | In the run | `execution/Amcache.hve`, with `Amcache.hve.LOG1` and `.LOG2` |
 | Privilege | Administrator to collect; parsing a collected run needs none |
 | Analyzer | `amcache_parser` (offline-capable) |
-| Output | `Analyzer/amcache_parser/` — six CSVs |
+| Output | `Analyzer/amcache_parser/` — eight CSVs |
 
 The hive is locked on a running system, so the collector escalates: plain copy, then
 backup semantics, then a raw NTFS read. The two transaction logs are collected
@@ -99,16 +99,18 @@ part of the run at all.
 | File | One row per | Source key |
 |---|---|---|
 | `amcache_unassociated_file_entries.csv` | executable | `InventoryApplicationFile`, entries whose `ProgramId` matches no installed application |
+| `amcache_associated_file_entries.csv` | executable | `InventoryApplicationFile`, the rest |
+| `amcache_programs.csv` | installed application | `InventoryApplication` |
 | `amcache_drive_binaries.csv` | driver | `InventoryDriverBinary` |
 | `amcache_driver_packages.csv` | driver package | `InventoryDriverPackage` |
 | `amcache_device_containers.csv` | device | `InventoryDeviceContainer` |
 | `amcache_device_pnps.csv` | PnP device instance | `InventoryDevicePnp` |
 | `amcache_shortcuts.csv` | Start Menu shortcut | `InventoryApplicationShortcut` / `InventoryShortcut` |
 
-Every file starts with the source key's subkey name and its last write time, so a row
-can always be traced back to the hive.
+Every file carries the source key's subkey name in `KeyName` and its last write time, so a
+row can always be traced back to the hive.
 
-### 2.1 `amcache_unassociated_file_entries.csv`
+### 2.1 `amcache_unassociated_file_entries.csv` and `amcache_associated_file_entries.csv`
 
 Executables that are **not** attributable to an installed application: Tyto reads
 `InventoryApplicationFile` and keeps the entries whose `ProgramId` does not appear as a
@@ -116,16 +118,19 @@ subkey of `InventoryApplication`. These are the rows worth reading first — a b
 that ran from a temp directory, a download folder or a user profile has no parent
 application to belong to.
 
+The other entries are in `amcache_associated_file_entries.csv`, with the same columns.
+Check both when looking for a particular hash or name.
+
 | # | Column | Meaning | Blank when |
 |---|---|---|---|
-| 1 | `ApplicationName` | always the literal `Unassociated`, marking why the row is in this file | never |
-| 2 | `ProgramId` | the program identifier the entry carries, which matched no installed application | the entry has none |
+| 1 | `ApplicationName` | the literal `Unassociated`, or the name of the application the entry belongs to | the application has no name |
+| 2 | `ProgramId` | the program identifier the entry carries, which joins to `amcache_programs.csv` | the entry has none |
 | 3 | `FileKeyLastWriteTimestamp` | last write time of the entry's key — **an appraiser run, not an execution** (1.3) | never |
 | 4 | `SHA1` | the entry's `FileId`, the SHA-1 of the binary, normalised from its `0000` form [2] | the entry has none |
-| 5 | `IsOsComponent` | whether Windows considers the file part of the OS; `False` when the value is absent | never — absent reads as `False` |
-| 6 | `FullPath` | from `LowerCaseLongPath`, so it is lowercase | the entry has none |
-| 7 | `Name` | file name; derived from `FullPath` when the value is absent | neither is present |
-| 8 | `FileExtension` | derived from `Name` when the value is absent | neither is present |
+| 5 | `IsOsComponent` | whether Windows considers the file part of the OS | the hive does not say |
+| 6 | `FullPath` | from `LowerCaseLongPath`, so it is lowercase | the entry has none — common on Windows 11, see note 7 |
+| 7 | `Name` | file name; derived from `FullPath`, then from `KeyName`, when the value is absent | none is present |
+| 8 | `FileExtension` | derived from the name in the value or path when absent | as above, or only `KeyName` is present |
 | 9 | `LinkDate` | the PE compilation date from the file's own header [2] | absent or unparseable |
 | 10 | `ProductName` | from the PE version resource | the binary has none |
 | 11 | `Size` | file size in bytes | absent |
@@ -133,12 +138,41 @@ application to belong to.
 | 13 | `ProductVersion` | product version string | absent |
 | 14 | `LongPathHash` | the hive's own `LongPathHash` value | absent |
 | 15 | `BinaryType` | e.g. `pe64_amd64`, `pe32_clr_il` — 32-bit vs 64-bit and managed vs native [3] | absent |
-| 16 | `IsPeFile` | whether the appraiser identified the file as a PE; `False` when absent | never |
+| 16 | `IsPeFile` | whether the appraiser identified the file as a PE | the hive has no such value, which is every current one measured |
 | 17 | `BinFileVersion` | binary file version | absent |
 | 18 | `BinProductVersion` | binary product version | absent |
 | 19 | `Usn` | the USN journal update sequence number recorded for the file | absent |
 | 20 | `Language` | language identifier from the version resource | absent |
 | 21 | `Description` | file description | absent — commonly empty across a whole hive |
+| 22 | `OriginalFileName` | the name compiled into the version resource — a mismatch with `Name` means the file was renamed | absent |
+| 23 | `Publisher` | company name from the version resource | absent |
+| 24 | `KeyName` | subkey name, `name\|hash`, with the name cut to 16 characters | never |
+
+### 2.1.1 `amcache_programs.csv`
+
+One row per installed application, from `InventoryApplication`.
+
+| # | Column | Meaning |
+|---|---|---|
+| 1 | `ProgramId` | joins to `ProgramId` in both file CSVs and to `ShortcutProgramId` |
+| 2 | `KeyLastWriteTimestamp` | last write time of the key; see 1.3 |
+| 3–5 | `Name`, `Version`, `Publisher` | as the application registered itself |
+| 6 | `InstallDate` | the installation date, precise only to the day (1.3) |
+| 7 | `MsiInstallDate` | the date Windows Installer recorded |
+| 8 | `Source` | where the entry came from, e.g. an uninstall key, an MSI or an AppX package |
+| 9 | `RootDirPath` | installation directory |
+| 10–11 | `RegistryKeyPath`, `UninstallString` | the uninstall key and its command |
+| 12–13 | `HiddenArp`, `InboxModernApp` | hidden from the installed programs list; shipped with Windows |
+| 14–16 | `StoreAppType`, `PackageFullName`, `ManifestPath` | for a packaged application |
+| 17–18 | `MsiPackageCode`, `MsiProductCode` | Windows Installer identifiers |
+| 19 | `ProgramInstanceId` | identifier of this installation |
+| 20 | `UserSid` | the user a per-user installation belongs to |
+| 21 | `OSVersionAtInstallTime` | Windows version at the time |
+| 22 | `Language` | language identifier, decimal |
+| 23 | `KeyName` | subkey name |
+
+A blank cell means the hive does not carry the value. Which ones it carries differs
+between Windows builds.
 
 ### 2.2 `amcache_drive_binaries.csv`
 
@@ -255,14 +289,17 @@ it is unplugged.
 
 ### 2.6 `amcache_shortcuts.csv`
 
-One row per Start Menu shortcut. The key holds only the LNK path [2], so the file has
-three columns.
+One row per Start Menu shortcut. The reference describes the key as holding only the LNK
+path [2]; current hives also record the target.
 
 | # | Column | Meaning |
 |---|---|---|
 | 1 | `KeyName` | subkey name, in `name\|hash` form — the name part is truncated |
 | 2 | `LnkName` | full path of the `.lnk` |
 | 3 | `KeyLastWriteTimestamp` | last write time of the key |
+| 4 | `ShortcutTargetPath` | what the shortcut points at |
+| 5 | `ShortcutAumid` | application user model ID, for a packaged application |
+| 6 | `ShortcutProgramId` | joins to `ProgramId` in `amcache_programs.csv` |
 
 This is an inventory of shortcuts, not of what a user opened. For that,
 see [Jump Lists](Jump-Lists.md) and [Recent Files](Recent-Files.md).
@@ -288,8 +325,10 @@ see [Jump Lists](Jump-Lists.md) and [Recent Files](Recent-Files.md).
    that cannot be resolved to an instant is written as an empty cell rather than passed
    through as raw text, because one unconvertible cell makes an importer reject the
    whole file.
-6. **Boolean columns default to `False` when the value is absent** for
-   `IsOsComponent` and `IsPeFile`. Elsewhere an absent value leaves the cell blank.
+6. **A blank boolean means the hive does not say.** It is not `False`.
+7. **On Windows 11 many entries hold an identifier and nothing else.** *Measured on one
+   host:* 890 of 2,079. Their only description is the key name, so `Name` holds up to 16
+   characters of the file name and `FullPath` is blank. The SHA-1 is still there.
 
 ---
 
@@ -322,19 +361,21 @@ and shifting them by any offset would move them to the previous day.
 
 ## 5. Verification status
 
-Verified against real collected hives from Windows 10 hosts running current
+Verified against real collected hives from Windows 10 and Windows 11 hosts running current
 `ae*.dll` libraries — the `filename|hash` key naming and the full-path
 `InventoryDriverBinary` keys described in 1.2.
 
 Earlier library versions are read through the same value lookups, which fall back
 across the historical value names (for example `FileId` then `SHA1`, `LowerCaseLongPath`
 then `LongPath` then `Path`), but they are not confirmed against real artifacts of
-those versions. The legacy `File`, `Programs`, `Generic` and `Orphan` keys are not
-parsed at all: they are empty on current versions [2], so a hive old enough to use them
-yields no file rows.
+those versions. When a hive has none of the `Inventory*` keys, the legacy `File` and
+`Programs` keys are read instead. That path follows published descriptions of the numbered
+values and **has never been checked against a real hive**. `Generic` and `Orphan` are not
+parsed.
 
-`InventoryApplication` is read only to decide which file entries are unassociated — the
-installed-application inventory itself is not written to a CSV.
+- **Transaction logs are collected but not replayed.** When the hive was copied with
+  changes still pending in its `.LOG1`/`.LOG2`, the run warns that the newest entries may
+  be missing.
 
 ## 6. References
 

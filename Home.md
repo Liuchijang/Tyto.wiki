@@ -30,7 +30,7 @@ on the subject host, and never falls back to reading the live system.
 | Artifact | Analyzer | Output |
 |---|---|---|
 | [Prefetch](Prefetch.md) | `prefetch_parser` | `prefetch_files`, `prefetch_run_times`, `prefetch_volumes`, `prefetch_references` |
-| [Amcache](Amcache.md) | `amcache_parser` | `amcache_unassociated_file_entries`, `amcache_drive_binaries`, `amcache_driver_packages`, `amcache_device_containers`, `amcache_device_pnps`, `amcache_shortcuts` |
+| [Amcache](Amcache.md) | `amcache_parser` | `amcache_unassociated_file_entries`, `amcache_associated_file_entries`, `amcache_programs`, `amcache_drive_binaries`, `amcache_driver_packages`, `amcache_device_containers`, `amcache_device_pnps`, `amcache_shortcuts` |
 | [Jump Lists](Jump-Lists.md) | `jumplist_parser` | `jumplist_files`, `jumplist_automatic`, `jumplist_custom` |
 | [Recent Files](Recent-Files.md) | `recentfiles_parser` | `recent_files` |
 
@@ -136,7 +136,9 @@ version. Timestamp columns stay empty in the same situation, for the reason abov
 | **Success with a warning** | something came through, and something did not — the warning says what |
 
 A module fails only if it produced **nothing**. If it produced files *and* an error, the
-error is surfaced as a warning rather than discarding the output.
+error is surfaced as a warning rather than discarding the output. **Read the warnings
+before concluding that something is absent**: they name every log, hive, drive or record
+that could not be read.
 
 ### There is no fallback from a collected artifact to the live host
 
@@ -159,15 +161,22 @@ This is also how a real finding surfaces: a file collected at its correct size w
 bytes are all zero — an image an endpoint security product blocked — appears as such a
 row, and `manifest.json` flags it `zero_filled`.
 
-That flag is set by the copy every collector shares, which is not the route the three
-NTFS artifacts take: `$MFT`, `$UsnJrnl:$J` and `$Secure:$SDS` are read straight off the
-volume, so they are **not** covered by the check. An absent `zero_filled` on one of
-those means the question was not asked, not that the answer was no.
+That flag is set by the ordinary file copy. Three routes are **not** covered by the
+check: the NTFS artifacts (`$MFT`, `$UsnJrnl:$J`, `$Secure:$SDS`), registry hives saved
+through the Windows registry API, and any locked file that had to be read straight off
+the volume. An absent `zero_filled` on one of those means the question was not asked, not that the answer was no.
+
+### A user's name is their profile directory
+
+`Username` is the name of the profile directory, which can differ from the account name.
+Profiles kept outside the usual `Users` folder are collected too. When two share a name,
+the one elsewhere carries its drive: `alice (D)`.
 
 ### Every artifact is hashed on the way out
 
-`manifest.json` records a SHA-256 per collected file, taken from the bytes as they were
-written rather than by reading the file back. `analyze --input` re-hashes the artifacts
+`manifest.json` records a SHA-256 per collected file, taken from the bytes as they are
+written where Tyto does the copying. A file written by a Windows API, by PowerShell or
+by the raw volume read is read back once to hash it. `analyze --input` re-hashes the artifacts
 the selected analyzers will read and records the result; a mismatch warns and
 continues.
 

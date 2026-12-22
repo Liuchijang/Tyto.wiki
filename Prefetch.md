@@ -45,8 +45,11 @@ Two Windows 10 changes matter when reading the output: the file on disk became a
 compressed container (`MAM` header plus Microsoft XPRESS Huffman data), and a volume
 inside the record is named `\VOLUME{…}` instead of `\DEVICE\HARDDISKVOLUME#`. [2]
 
-**A run time is not the launch time.** Because the trace covers the ten seconds after
-execution, ten seconds must be subtracted when working at second granularity. [3]
+**A run time in the record is the launch time.** Published advice to subtract ten seconds
+[3] is about the `.pf` *file's* own timestamps, because the file is written when the trace
+ends. *Measured:* of 19 run times that could be matched against
+[UserAssist](UserAssist.md) for the same launch, 15 agree to the second. Of 241 `.pf`
+files, 92 were last written 9 to 10 seconds after the run time inside them.
 
 ### 1.3 Why a record can be missing
 
@@ -122,9 +125,8 @@ shapes: one row per program with eight timestamp columns, and one row per execut
 
 #### Reading it
 
-1. **A run time is when the trace was recorded, not when the program launched.** Ten
-   seconds must come off at second granularity, because the prefetcher watches up to
-   the first ten seconds of startup. [1] [3]
+1. **Use the run times as they are.** They are launch times; nothing needs subtracting
+   (1.2).
 2. **`RunCount` and `RunTimeCount` are not the same number, and the gap is
    expected.** From version 26 a record keeps at most eight run times while counting
    every execution, so a run count in the hundreds beside eight populated slots is
@@ -160,7 +162,7 @@ shapes: one row per program with eight timestamp columns, and one row per execut
 | 5 | `TotalRunCount` | the record's run count, repeated on every row for context |
 
 Sorted newest first. No column here is ever blank: a record that did not parse
-contributes no rows. The ten-second correction applies to every `RunUTC`.
+contributes no rows.
 
 ### 2.3 `prefetch_volumes.csv`
 
@@ -173,7 +175,7 @@ contributes no rows. The ten-second correction applies to every `RunUTC`.
 | 5 | `SerialNumber` | volume serial number, 8 hex digits |
 | 6 | `VolumeCreatedUTC` | volume creation time |
 | 7 | `DirectoryCount` | directories the record lists on this volume |
-| 8 | `FileReferenceCount` | file references the record lists on this volume — on NTFS, MFT entry index plus sequence number [2] |
+| 8 | `FileReferenceCount` | how many file references the record declares for this volume — on NTFS, MFT entry index plus sequence number [2] |
 
 Columns 5 and 6 come from the volume information structure's own serial number and
 creation time fields [2]. *Measured on collected artifacts, not documented:* in the
@@ -216,7 +218,7 @@ did.
 | `SourceFile` | every other Prefetch CSV — the four files are one record split four ways |
 | `SerialNumber`, and the path tail of `Path` | `mft_parser`, `usnjrnl_parser` |
 | `ExecutableName` and the full path | `amcache_parser`, `shimcache_parser` — three independent execution artifacts, so agreement between them is much stronger than any one alone |
-| `RunUTC` | `eventlog_parser` process creation events (4688, Sysmon 1), allowing for the ten-second offset |
+| `RunUTC` | `eventlog_parser` process creation events (4688, Sysmon 1) |
 
 ## 4. Timestamps
 

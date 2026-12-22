@@ -78,7 +78,7 @@ share with Latin-1, and says so in `LnkNotes`.
 | 3 | `TargetAccessedUTC` | header | the target file's access time, UTC | the field is zero |
 | 4 | `TargetSize` | header | target size in bytes; for a target over 4 GiB this is the low 32 bits only [1] | never — `0` when unset |
 | 5 | `TargetIDAbsolutePath` | item ID list | the target as resolved through the shell namespace (1.1) | the link carries no item ID list, or none of its items resolve to a path |
-| 6 | `LocalPath` | LinkInfo | the target as a file system path, `LocalBasePath` joined to `CommonPathSuffix` [1] | the link has no LinkInfo, or LinkInfo has no local path (a network-only target) |
+| 6 | `LocalPath` | LinkInfo | the target as a file system path, `LocalBasePath` joined to `CommonPathSuffix` [1]; for a target on a share, the share joined to the suffix | the link has no LinkInfo, or LinkInfo has no path |
 | 7 | `CommonPath` | LinkInfo | the `CommonPathSuffix` on its own — the part appended to the base path [1] | empty in the link, which is the normal case for a local target |
 | 8 | `RelativePath` | StringData | path to the target relative to the link file | the optional string is absent |
 | 9 | `WorkingDirectory` | StringData | working directory the link sets | the optional string is absent |
@@ -87,7 +87,7 @@ share with Latin-1, and says so in `LnkNotes`.
 | 12 | `Title` | PropertyStoreDataBlock | `PKEY_Title` from the property store — the text a jump list menu showed | the link has no property store, or it carries no title |
 | 13 | `FileAttributes` | header | target file attributes, `\|`-separated, e.g. `Archive\|ReparsePoint` | no attributes are set |
 | 14 | `HeaderFlags` | header | the `LinkFlags` that say which optional structures are present, e.g. `HasTargetIDList\|HasLinkInfo\|IsUnicode` | never for a link that parsed — see note 4 |
-| 15 | `DriveType` | LinkInfo `VolumeID` | one of `Unknown`, `NoRootDir`, `Removable`, `Fixed`, `Remote`, `CDRom`, `RamDisk` [1] | the link has no `VolumeID` |
+| 15 | `DriveType` | LinkInfo `VolumeID` | one of `Unknown`, `NoRootDirectory`, `Removable`, `Fixed`, `Remote`, `CDROM`, `RAMDisk` [1], or `Unrecognized(<n>)` | the link has no `VolumeID` |
 | 16 | `VolumeSerialNumber` | LinkInfo `VolumeID` | the volume's serial number, 8 hex digits [1] | the link has no `VolumeID` |
 | 17 | `VolumeLabel` | LinkInfo `VolumeID` | the volume label [1] | the volume had none, or there is no `VolumeID` |
 | 18 | `NetworkShare` | LinkInfo `CommonNetworkRelativeLink` | the share the target lived on, e.g. `\\SERVER\SHARE` | the target was not on a share |
@@ -95,9 +95,9 @@ share with Latin-1, and says so in `LnkNotes`.
 | 20 | `TargetMFTSequenceNumber` | item ID list | the sequence number of that MFT entry | as above |
 | 21 | `MachineID` | TrackerDataBlock | "the NetBIOS name of the machine where the link target was last known to reside" [1] | the link has no tracker block |
 | 22 | `MachineMACAddress` | TrackerDataBlock | the MAC address carried in the file droid, a version 1 UUID | no tracker block, or the droid's node is not an IEEE address — see note 5 |
-| 23 | `TrackerCreatedUTC` | TrackerDataBlock | the timestamp inside the file droid | as above |
+| 23 | `TrackerCreatedUTC` | TrackerDataBlock | the timestamp inside the file droid | no tracker block, or the droid is not a version 1 UUID |
 | 24 | `ExtraBlocksPresent` | ExtraData | which optional blocks the link carried, `\|`-separated, e.g. `Tracker\|PropertyStore` | the link carried none |
-| 25 | `LnkNotes` | — | anything worth saying about this link: a caveat, or where a parse stopped | nothing to say, which is the normal case |
+| 25 | `LnkNotes` | — | anything worth saying about this link: a caveat, a shell item that was not decoded, or where a parse stopped | nothing to say, which is the normal case |
 
 ### Reading it
 
@@ -118,7 +118,8 @@ share with Latin-1, and says so in `LnkNotes`.
    server the user reached.
 4. **`LnkNotes` carries two different things, and `HeaderFlags` separates them.** A
    note plus a full row of values is a *caveat* — for example the code page caveat in
-   1.3. A note with every other column empty is a link that would not parse at all;
+   1.3, or a shell item of a kind Tyto does not decode, which leaves
+   `TargetIDAbsolutePath` one component short. A note with every other column empty is a link that would not parse at all;
    in that case `HeaderFlags` is empty too. A filter that treats any note as a failure
    is wrong.
 5. **A blank `MachineMACAddress` beside a populated `MachineID` is deliberate.** The

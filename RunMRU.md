@@ -4,7 +4,7 @@
 order.
 
 Every statement in section 1 is sourced — the numbers in brackets refer to
-[section 5, References](#5-references). Anything established by measuring real
+[section 6, References](#6-references). Anything established by measuring real
 artifacts rather than by documentation is labelled as such.
 
 ## 1. Introduction
@@ -58,13 +58,13 @@ was not part of the run at all.
 
 One file, one row per Run history entry.
 
-| # | Column | Meaning | Blank or `N/A` when |
+| # | Column | Meaning | Blank when |
 |---|---|---|---|
 | 1 | `Username` | the profile directory the hive came from | never |
 | 2 | `HiveSource` | `NTUSER.DAT` for a collected hive, `LiveNTUSER` when read from the running registry | never |
 | 3 | `KeyPath` | full key path inside the hive | never |
 | 4 | `ValueName` | the entry's slot letter, `a`–`z` | never |
-| 5 | `MRUPosition` | position in `MRUList`: `0` is most recently typed | `N/A` when `MRUList` does not reference this slot |
+| 5 | `MRUPosition` | position in `MRUList`: `0` is most recently typed | blank when `MRUList` does not reference this slot |
 | 6 | `Command` | the stored command string, including its trailing `\1` (1.2) | never — an entry with no string yields no row |
 | 7 | `MRUList` | the whole ordering string, repeated on every row, e.g. `hgfedcba` | blank if the key has no `MRUList` value |
 | 8 | `KeyLastWriteTimestamp` | last write time of the `RunMRU` key | never |
@@ -106,6 +106,15 @@ Rows are sorted so that entries with a known position come first, in order.
 entries carry no timestamp, which is why only the most recent one can be dated (note 1
 above).
 
-## 5. References
+## 5. Verification status
+
+Verified against real collected `NTUSER.DAT` hives from Windows 10 and Windows 11 hosts. A
+user's hive that cannot be read is named in the run's warnings.
+
+- **Transaction logs are collected but not replayed.** When the hive was copied with
+  changes still pending in its `.LOG1`/`.LOG2`, the run warns that the newest entries may
+  be missing.
+
+## 6. References
 
 1. libyal, [*Most recently used keys*](https://github.com/libyal/winreg-kb/blob/main/docs/sources/explorer-keys/Most-recently-used.md) — winreg-kb documentation. `RunMRU` as the most recently used Run commands, and the `MRUList` ordering structure.

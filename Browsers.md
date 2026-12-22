@@ -17,7 +17,8 @@ inside a per-user profile directory:
 
 | Family | Browsers | Profile location |
 |---|---|---|
-| Chromium | Chrome, Edge | `%LocalAppData%\<vendor>\User Data\<Profile>` |
+| Chromium | Chrome, Edge, Brave, Vivaldi | `%LocalAppData%\<vendor>\User Data\<Profile>` |
+| Chromium | Opera, Opera GX | `%AppData%\Opera Software\Opera Stable`, `…\Opera GX Stable` |
 | Gecko | Firefox | `%AppData%\Mozilla\Firefox\Profiles\<profile>` |
 
 A user can have several profiles per browser, and each is collected and parsed
@@ -33,16 +34,18 @@ both, the column name matches.
 
 **Tyto does not decrypt browser secrets.** Cookie values and stored passwords are
 exported as hex beside the scheme that wrapped them, and the encrypted stores are
-collected intact so another tool can take them.
+collected intact so another tool can take them. The hex is the exact bytes of the
+database cell: *checked on 4,317 cookies from four real profiles*, all identical.
 
-The scheme is identifiable from the blob's first three bytes, and the distinction is
+The scheme is identifiable from the blob's first bytes, and the distinction is
 worth understanding because it decides whether the data can be recovered at all:
 
 | Prefix | Reported as | What it means |
 |---|---|---|
 | `v10` / `v11` | `Encrypted (v10, AES-GCM via DPAPI key)` | AES-GCM with a key wrapped by **DPAPI** — recoverable by anything running as that user on that machine |
 | `v20` | `Encrypted (v20, App-Bound; host-locked)` | **App-Bound Encryption** — see below |
-| — | `Plaintext` | the value is not wrapped at all |
+| a DPAPI blob header | `Encrypted (DPAPI)` | saved before Chrome 80: protected directly by the user's DPAPI key |
+| anything else | `Unknown` | not a wrapper Tyto recognizes. The bytes are still in the row |
 
 App-Bound Encryption is Google's own change, in Chrome 127: [3]
 
@@ -66,8 +69,9 @@ part-way through.
 
 **Firefox is different.** *Measured on a real profile:* Firefox cookie values are
 stored **in plaintext** and appear readable in the CSV. Firefox passwords are a
-separate matter — they live in `logins.json` protected by NSS, which this analyzer does
-not read.
+separate matter — they live in `logins.json` protected by NSS.
+`browser_credentials_parser` exports their metadata and the still-encrypted values
+(2.4).
 
 ### 1.3 Chromium transition types
 
@@ -107,10 +111,14 @@ This is the artifact's most useful discriminator — see note 2.
 
 Which profiles to collect can be chosen in the interactive run configuration.
 
-**Columns are read from the database's own schema, not from a fixed list.** Chromium
-changes its schemas between releases; a column a version does not have simply does not
-appear, and one it adds is carried through rather than dropped. That is why the exact
-column set of a given file can differ from the tables below.
+**Columns are read from the database's own schema, not from a fixed list.** The CSV
+header is always the one in the tables below. Chromium changes its schemas between
+releases: a column a version does not have is blank, and one Tyto does not know is not
+exported. The database itself is in the run.
+
+**The files that hold a database's latest writes are collected with it** (`-wal`,
+`-shm`, `-journal`), because without them a copy can lack recent rows or show ones that
+were never committed. Runs collected by a version before 2.3 lack them for Chromium.
 
 ---
 
@@ -120,12 +128,12 @@ column set of a given file can differ from the tables below.
 |---|---|
 | `browser_history_parser` | `*_history.csv`, `*_downloads.csv` |
 | `browser_cookies_parser` | `*_cookies.csv`, `*_cookies_legacy.csv`, `*_extension_cookies.csv` |
-| `browser_credentials_parser` | `*_logins.csv`, `*_logins_account.csv`, `*_autofill.csv`, `*_autofill_profiles.csv`, `*_form_history.csv` |
+| `browser_credentials_parser` | `*_logins.csv`, `*_logins_account.csv`, `*_autofill.csv`, `*_autofill_profiles.csv`, `*_autofill_addresses.csv`, `*_autofill_address_parts.csv`, `*_autofill_edge_values.csv`, `*_autofill_edge_fields.csv`, `*_form_history.csv` |
 | `browser_profile_parser` | `*_bookmarks.csv`, `*_extensions.csv`, `*_preferences.csv`, `*_omnibox_shortcuts.csv`, `*_dips_bounces.csv`, `*_media_history.csv` |
 
 **A file only exists if its database did.** A profile that never saved a password has
-no `*_logins.csv`; Firefox has no `*_downloads.csv` because it keeps downloads in
-`places.sqlite` rather than a separate store. *Measured on real profiles:* most
+no `*_logins.csv`. A database that is there and cannot be read is named in the run's
+warnings, and so is a history database with no visits in it. *Measured on real profiles:* most
 profiles produce a subset of this list.
 
 ### 2.1 `*_history.csv`
@@ -138,20 +146,28 @@ because a browsing timeline is only useful if the browsers can be merged.
 | 1 | `Username` | the profile's owner | never |
 | 2 | `Browser` | `Chrome`, `Edge`, `Firefox` | never |
 | 3 | `Profile` | the profile directory name, e.g. `Default` | never |
-| 4 | `Family` | `Chromium` or `Gecko` | never |
+| 4 | `Family` | `chromium` or `firefox` | never |
 | 5 | `SourceDB` | the database the row came from, e.g. `History`, `places.sqlite` | never |
 | 6 | `VisitTimeUTC` | **when this individual visit happened** | the visit row carries no time |
 | 7 | `URL` | the address visited | never |
 | 8 | `Title` | the page title as the browser recorded it | the browser stored none |
 | 9 | `VisitCount` | total visits to this URL, across all time | not recorded |
-| 10 | `TypedCount` | how many of those were typed rather than followed — see note 2 | not recorded |
-| 11 | `Transition` | the raw transition value | Gecko, which records this differently |
-| 12 | `VisitType` | that value decoded (1.3), e.g. `LINK`, `TYPED` | not resolvable |
+| 10 | `TypedCount` | how many of those were typed rather than followed — see note 2 | always for Firefox |
+| 11 | `Transition` | Chromium's raw transition value (1.3) as a signed number, so a server redirect makes it negative. The core type is `Transition & 0xFF` | always for Firefox |
+| 12 | `VisitType` | Firefox's own visit type number. `1` is a followed link, `2` a typed address, `3` a bookmark, `5` and `6` redirects, `7` a download | always for Chromium |
 | 13 | `LastVisitUTC` | the most recent visit to this URL | not recorded |
 
-### 2.2 `*_downloads.csv` (Chromium)
+One row per visit. An address the browser remembers without any visit, such as an old
+typed URL whose visits have expired, has no row here; it is in the collected database.
+*Measured:* 72, 2 and 4 such addresses in three real profiles.
 
-29 columns, one row per download. The ones that answer the usual questions:
+### 2.2 `*_downloads.csv`
+
+**Firefox** (6 columns) keeps downloads as annotations in `places.sqlite`: `URL`,
+`Title`, `DestinationFileURI`, `MetaData` (state, end time and size as JSON),
+`DateAddedUTC`, `LastModifiedUTC`.
+
+**Chromium**: 29 columns, one row per download. The ones that answer the usual questions:
 
 | Column | Meaning |
 |---|---|
@@ -166,7 +182,7 @@ because a browsing timeline is only useful if the browsers can be merged.
 | `UrlChain` | the full redirect chain the download followed |
 | `mime_type`, `original_mime_type`, `http_method`, `etag`, `last_modified` | HTTP metadata |
 | `by_ext_id`, `by_ext_name` | the extension that initiated it, if any |
-| `hash` | the file hash Chromium recorded |
+| `hash` | Chromium's hash column. *Empty on every download measured* |
 | `id`, `guid` | Chromium's own identifiers |
 
 `UrlChain` and the three referrer columns are what separate "the user downloaded this"
@@ -183,7 +199,8 @@ from "a page redirected them into downloading this".
 
 **Firefox** (12 columns): `host`, `name`, `path`, **`value`** (plaintext), `CreationUTC`,
 `LastAccessedUTC`, `ExpiresUTC`, `IsSecure`, `IsHttpOnly`, `sameSite` /
-`SameSiteResolved`, `originAttributes`.
+`SameSiteResolved`, `originAttributes`. `Unset` means the site did not send the
+attribute.
 
 Chromium keeps cookies in up to three databases, and each gets its own file with the
 same columns:
@@ -197,9 +214,9 @@ same columns:
 `*_cookies_legacy.csv` is worth opening when it exists: it can hold cookies from before
 the profile migrated, which the current store no longer has.
 
-### 2.4 `*_logins.csv` and `*_autofill.csv` (Chromium)
+### 2.4 Logins, autofill and form history
 
-`*_logins.csv` (20 columns) — the stored password store:
+`*_logins.csv` for Chromium (20 columns) — the stored password store:
 
 | Column | Meaning |
 |---|---|
@@ -221,23 +238,50 @@ often revealing: names, addresses, account numbers.
 
 `*_autofill_profiles.csv` (Chromium) is the structured address book behind autofill:
 `guid`, `company_name`, `street_address`, `dependent_locality`, `city`, `state`,
-`zipcode`, `country_code`, `UseDateUTC`, `use_count`, `DateModifiedUTC`. This is
-identity data the user entered once and the browser kept.
+`zipcode`, `country_code`, `UseDateUTC`, `use_count`, `DateModifiedUTC`,
+`language_code`, `label`. This is identity data the user entered once and the browser
+kept. **Current Chrome and Edge no longer have this table**; they use the next two.
+
+`*_autofill_addresses.csv` — one row per saved address: `guid`, `label`,
+`language_code`, `use_count`, `UseDateUTC`, `DateModifiedUTC`, `record_type`,
+`initial_creator_id`.
+
+`*_autofill_address_parts.csv` — one row per part of an address, joined on `guid`:
+`guid`, `type`, `TypeResolved`, `value`, `verification_status`. `TypeResolved` names the
+common parts (`FullName`, `Email`, `Phone`, `StreetAddress`, `City`, …) and is blank for
+the rest, which are pieces derived from them.
+
+`*_autofill_edge_values.csv` (Edge) — form values Edge keeps in a table of its own:
+`field_id`, `value`, `count`, `DateCreatedUTC`, `DateLastUsedUTC`, `IsMasked`,
+`submission_source`. *Measured on one real profile:* 3,979 rows, with 756 distinct
+values that are not in `*_autofill.csv`. **Read both.**
+
+`*_autofill_edge_fields.csv` (Edge) — what each `field_id` is: `field_id`,
+`domain_value` (the site), `label`, `DateCreatedUTC`.
 
 `*_form_history.csv` is Firefox's equivalent of `*_autofill.csv`: `fieldname`, `value`,
-`timesUsed`, `FirstUsedUTC`, `LastUsedUTC`, `guid`. Note it carries a **first** used
-time, which the Chromium table does not.
+`timesUsed`, `FirstUsedUTC`, `LastUsedUTC`, `guid`. `FirstUsedUTC` corresponds to
+Chromium's `DateCreatedUTC`.
+
+`*_logins.csv` for Firefox (15 columns), from `logins.json`: `Origin`, `HttpRealm`,
+`FormActionOrigin`, `UsernameField`, `PasswordField`, `EncryptedUsername`,
+`EncryptedPassword`, `EncryptionType`, `TimeCreatedUTC`, `TimeLastUsedUTC`,
+`TimePasswordChangedUTC`, `TimesUsed`, `PotentiallyVulnerable`, `BreachAlertDismissed`,
+`Guid`. Here the **username is encrypted too**.
 
 ### 2.5 `browser_profile_parser` files
 
 **`*_bookmarks.csv`** — Chromium: `Type`, `Name`, `URL`, `FolderPath`, `DateAddedUTC`,
-`DateModifiedUTC`. Firefox adds `TypeResolved`, `Position` and `Guid`. `FolderPath` is
-the bookmark's place in the tree.
+`DateModifiedUTC`. Firefox: `Type`, `TypeResolved`, `Title`, `URL`, `FolderPath`,
+`Position`, `DateAddedUTC`, `LastModifiedUTC`, `Guid`. `FolderPath` is the bookmark's place in the tree.
 
-**`*_extensions.csv`** (14 columns) — `ExtensionId`, `Version`, `Name`, `ShortName`,
+**`*_extensions.csv`** (15 columns) — `ExtensionId`, `Version`, `Name`, `ShortName`,
 `Description`, `ManifestVersion`, `UpdateURL`, `Permissions`, `HostPermissions`,
 `ContentScriptMatches`, `ContentScriptFiles`, `BackgroundServiceWorker`,
-`BackgroundScripts`, `ManifestPath`. Read from each extension's own manifest.
+`BackgroundScripts`, `ManifestPath`, `ParseError`. Read from each extension's own
+manifest. A manifest that cannot be read still gets a row, with the reason in
+`ParseError` and only the ID and path filled. A permission that is an object rather than
+a name is shown as JSON.
 
 **`*_preferences.csv`** (3 columns) — `SourceFile`, `Key`, `Value`. Selected settings
 flattened to one row per key.
@@ -253,19 +297,21 @@ history row says a page was opened; this says a video on it played, and for how 
 seconds.
 
 **`*_dips_bounces.csv`** (13 columns) — Chromium's Bounce Tracking Mitigation database:
-per site, the first and last time of a bounce, site storage, stateful bounce, user
-interaction, user activation and WebAuthn assertion. `FirstUserInteractionUTC` and
-`LastUserInteractionUTC` are the useful pair: they date **real user interaction with a
+per `site`, a `First…UTC` and `Last…UTC` pair for each of `SiteStorage`,
+`UserInteraction`, `StatefulBounce`, `Bounce`, `WebAuthnAssertion` and `UserActivation`. `FirstUserActivationUTC` and
+`LastUserActivationUTC` are the useful pair (*the UserInteraction columns were blank in
+all 102 rows measured*, on current versions): they date **real user interaction with a
 site**, independently of the history database.
 
 ### Reading it
 
 1. **Read the filename first.** `<user>_<browser>_<profile>_<artifact>` — a finding is
    attributed to a person and a browser profile by the file it is in, not by a column.
-2. **`VisitType: TYPED` and `TypedCount` are the intent signal.** Chromium's own
+2. **A transition of `TYPED` (`Transition & 0xFF` = 1) and `TypedCount` are the intent
+   signal.** Chromium's own
    definition is that the user "got this page by typing the URL in the URL bar" [1] —
    as opposed to `LINK`, which is a click, or a redirect qualifier, which is not the
-   user at all. A visit to a suspicious host with `TYPED` and a non-zero `TypedCount`
+   user at all. A visit to a suspicious host with that core type and a non-zero `TypedCount`
    means somebody entered that address deliberately.
 3. **`VisitTimeUTC` and `LastVisitUTC` are different facts.** Column 6 is *this* visit;
    column 13 is the most recent visit to that URL, repeated on every row for it. Build
@@ -276,8 +322,8 @@ site**, independently of the history database.
 5. **The encrypted blob is still evidence.** It is hex-encoded rather than dropped:
    the presence of a session cookie for a given host, its creation and last-access
    times, and its expiry are all readable without the value.
-6. **`username_value` is stored in clear** even when the password is not (2.4). The
-   account names a browser has saved are readable in every case.
+6. **`username_value` is stored in clear** even when the password is not (2.4). That is
+   Chromium only: Firefox encrypts the username as well.
 7. **Firefox cookie values are readable** (1.2). Do not assume the Chromium behaviour
    applies to the Gecko files.
 8. **An extension's `HostPermissions` and `Permissions` are where a malicious extension
@@ -310,25 +356,26 @@ and the page it came from, `mft_parser` says whether it is still there, and
 Every timestamp column is RFC3339 in **UTC**.
 
 The two families store time differently — Chromium as microseconds since 1601 (a WebKit
-epoch), Firefox as microseconds since 1970 — and both are decoded to the same
+epoch), Firefox as microseconds since 1970, except that `logins.json` uses milliseconds
+and cookie expiry uses seconds, or milliseconds from cookie schema 16 — and both are decoded to the same
 rendering, which is what allows a merged timeline across browsers. A value outside a
 plausible range yields an empty cell rather than a six-digit year.
 
 ## 5. Verification status
 
-Verified against real collected profiles from Windows 10 hosts, for Chrome, Edge and
-Firefox.
+Verified against real collected profiles from Windows 10 and Windows 11 hosts, for
+Chrome, Edge and Firefox.
 
 Limits worth stating:
 
 - **No secret is decrypted** (1.2). Cookie values and passwords are hex beside their
   scheme; the encrypted stores are collected intact for another tool.
-- **Firefox stored passwords are not parsed.** They live in `logins.json` protected by
-  NSS, which is a different mechanism from the SQLite databases these analyzers read.
-- **Columns follow the database's own schema** (1.4), so the exact column set varies
-  with browser version.
-- **Only Chrome, Edge and Firefox are covered.** Other Chromium browsers store data in
-  the same shape but their profile locations are not searched.
+- **Firefox logins are not decrypted.** `*_logins.csv` carries the metadata and the
+  encrypted values.
+- **Which columns are filled varies with the browser version** (1.4); the header does
+  not.
+- **Brave, Vivaldi, Opera and Opera GX are collected but have not been verified against
+  real profiles**, nor have `*_media_history.csv` and passwords saved before Chrome 80.
 - **Cache and session-restore files are not parsed.** The history, cookie, credential
   and profile databases are.
 

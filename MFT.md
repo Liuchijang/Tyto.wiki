@@ -50,8 +50,14 @@ Neither attribute is guaranteed to be there. An entry with no `$FILE_NAME` has n
 no namespace and no `FN_*` times; and the specification notes that "MFT entries without
 a `$STANDARD_INFORMATION` attribute but with other attributes, such as `$FILE_NAME`,
 and an `$I30` index have been observed" [1] — so the `SI_*` columns can be empty while
-the `FN_*` columns beside them are filled. *Measured on a real volume:* both cases
-occur, and entries missing `$STANDARD_INFORMATION` are the more numerous of the two.
+the `FN_*` columns beside them are filled.
+
+**A file can span several entries.** When its attributes outgrow one record, some move
+to *extension records*, each pointing back at the base entry, and what moves is often the
+long name or the data. Tyto folds them into the base row, so a file is one row however
+many records it uses. *Measured on two C: volumes:* 23,090 and 55,987 extension records.
+An extension record whose base no longer exists keeps its own row, marked by
+`BaseRecordNumber`.
 
 A caveat the specification states directly: the allocated and real file sizes "do not
 always contain accurate values when stored in a MFT attribute" [1] — see note 6.
@@ -74,9 +80,13 @@ The namespace field says which character set a name belongs to: [1]
 ### 1.4 A file reference is two numbers
 
 A file reference is 8 bytes: a **6-byte MFT entry index** followed by a **2-byte
-sequence number**. [1] The sequence number increments when an entry is reused, so an
+sequence number**. [1] The sequence number changes when an entry is freed, so an
 entry number alone does not identify a file over time — the pair does. That is why
 every reference in Tyto's output is reported as two columns.
+
+Tyto follows a reference only when the entry still holds that sequence number, or is free
+and holds the next one, which is the same file after deletion. Anything else is a
+different file in a reused entry.
 
 ### 1.5 Deleted files stay in the table
 
@@ -98,7 +108,7 @@ substantial fraction of all rows.
 |---|---|
 | On the host | `$MFT`, entry 0 of every fixed volume |
 | Collector | `mft` (category `ntfs`) |
-| In the run | `ntfs/<drive>/$MFT` |
+| In the run | `ntfs/$MFT_<drive>` |
 | Privilege | Administrator to collect; parsing a collected run needs none |
 | Analyzer | `mft_parser` (offline-capable) |
 | Output | `Analyzer/mft_parser/mft_records.csv` |
@@ -116,7 +126,7 @@ analyzer in a run.
 
 ## 2. Tyto results
 
-One file, one row per MFT entry: `mft_records.csv`.
+One file, one row per file (1.2): `mft_records.csv`.
 
 | # | Column | Meaning | Blank when |
 |---|---|---|---|
@@ -126,23 +136,26 @@ One file, one row per MFT entry: `mft_records.csv`.
 | 4 | `HardLinkCount` | number of hard links the entry declares | never |
 | 5 | `IsInUse` | `false` for a deleted-but-not-reallocated entry (1.5) | never |
 | 6 | `IsDirectory` | the entry has a file name index [1] | never |
-| 7 | `ParentRecordNumber` | entry number of the directory holding this file, from `$FILE_NAME` | the entry has no `$FILE_NAME` |
-| 8 | `ParentSequenceNumber` | sequence number of that parent | as above |
-| 9 | `FileName` | the long name | the entry has no name attribute |
+| 7 | `ParentRecordNumber` | entry number of the directory holding this file, from `$FILE_NAME` | never — `0` when the entry has no `$FILE_NAME` |
+| 8 | `ParentSequenceNumber` | sequence number of that parent | never — `0` as above |
+| 9 | `FileName` | the long name | never — `record_<number>` when the entry has no name |
 | 10 | `ShortFileName` | the 8.3 name, where the entry carries one separately | the entry has only one name, or its namespace is Win32+DOS |
 | 11 | `NameNamespace` | `POSIX`, `Win32`, `DOS` or `Win32+DOS` (1.3) | no name attribute |
 | 12 | `Extension` | the extension derived from column 9 | the name has none |
-| 13 | `FullPath` | path resolved by walking parent references to the root | never — an entry whose chain cannot be walked gets `\record_<number>` instead, see note 4 |
-| 14 | `SI_CreatedUTC` | `$STANDARD_INFORMATION` creation time | the field is zero |
-| 15 | `SI_ModifiedUTC` | `$STANDARD_INFORMATION` last modification (last written) time | the field is zero |
-| 16 | `SI_MFTModifiedUTC` | `$STANDARD_INFORMATION` **MFT entry** last modification time [1] | the field is zero |
-| 17 | `SI_AccessedUTC` | `$STANDARD_INFORMATION` last access time | the field is zero |
-| 18–21 | `FN_CreatedUTC`, `FN_ModifiedUTC`, `FN_MFTModifiedUTC`, `FN_AccessedUTC` | the same four times from `$FILE_NAME` (1.2) | the entry has no `$FILE_NAME`, or the field is zero |
-| 22 | `AllocatedSize` | allocated (reserved) size in bytes — see note 6 | no size recorded |
-| 23 | `RealSize` | file size in bytes — see note 6 | no size recorded |
+| 13 | `FullPath` | path resolved by walking parent references to the root | never — an entry whose chain cannot be walked gets `\record_<number>` in place of the part that is missing, see note 4 |
+| 14 | `SI_CreatedUTC` | `$STANDARD_INFORMATION` creation time | the attribute is absent, or the field is zero or before 1970 |
+| 15 | `SI_ModifiedUTC` | `$STANDARD_INFORMATION` last modification (last written) time | as above |
+| 16 | `SI_MFTModifiedUTC` | `$STANDARD_INFORMATION` **MFT entry** last modification time [1] | as above |
+| 17 | `SI_AccessedUTC` | `$STANDARD_INFORMATION` last access time | as above |
+| 18–21 | `FN_CreatedUTC`, `FN_ModifiedUTC`, `FN_MFTModifiedUTC`, `FN_AccessedUTC` | the same four times from `$FILE_NAME` (1.2) | the entry has no `$FILE_NAME`, or as above |
+| 22 | `AllocatedSize` | allocated (reserved) size in bytes — see note 6 | never |
+| 23 | `RealSize` | file size in bytes — see note 6 | never |
 | 24 | `ResidentData` | the file's data is stored inside the MFT entry rather than in clusters | never |
 | 25 | `HasUnnamedData` | the entry has an unnamed `$DATA` attribute — the file's main content | never |
 | 26 | `HasAlternateDataStreams` | the entry has one or more **named** `$DATA` attributes | never |
+| 27 | `SecurityId` | the security descriptor identifier from `$STANDARD_INFORMATION` — joins to `SecurityId` in [$Secure:$SDS](Secure-SDS.md) on the same drive | the attribute is absent or too old to have the field |
+| 28 | `BaseRecordNumber` | set only on an orphaned extension record: the entry it belonged to (1.2) | normally |
+| 29 | `ParseError` | why the row is incomplete: a record that failed its integrity check, or an attribute with an impossible length | normally |
 
 ### Reading it
 
@@ -160,23 +173,28 @@ One file, one row per MFT entry: `mft_records.csv`.
    times** (1.2). Blank `FN_*` columns come with a blank `NameNamespace`, because both
    live in `$FILE_NAME`; blank `SI_*` columns beside filled `FN_*` ones are the
    documented case of an entry with no `$STANDARD_INFORMATION`.
-4. **A `FullPath` of `\record_<number>` is a resolution failure, not a missing file.**
-   The path is built by walking parent references to the root; where the chain cannot
-   be walked — a parent entry since reallocated, or a cycle in a damaged table — the
-   entry number stands in for the path. Columns 7 and 9 still name the entry and its
-   parent. Filter on the `\record_` prefix to find them.
+4. **`\record_<number>` at the start of `FullPath` marks a parent that is gone.**
+   The path is built by walking parent references to the root. Where an ancestor's entry
+   has been given to another file (1.4), its number stands in for everything above it and
+   the names below it follow: `\record_4711\Temp\a.exe`. This is common for deleted
+   files, because a deleted folder's entry is reused like any other. Tyto does not
+   substitute the entry's current owner: that would place the file in a folder it was
+   never in.
 5. **`IsInUse: false` rows are deleted files, and they are the reason to read this
    artifact** (1.5). The name, parent, sizes and all eight timestamps survive
    deletion until the entry is reused.
 6. **Treat `AllocatedSize` and `RealSize` as indicative.** The NTFS documentation
    states these values "do not always contain accurate values when stored in a MFT
-   attribute" [1]. For a resident file (`ResidentData: true`) the content is inside the
+   attribute" [1]. When the entry has no unnamed
+   `$DATA`, the figures come from `$FILE_NAME`, which NTFS does not keep current. For a
+   resident file (`ResidentData: true`) the content is inside the
    entry and small by definition.
 7. **`HasAlternateDataStreams: true` deserves attention.** A named `$DATA` attribute is
    content attached to a file that ordinary directory listings do not show; the column
    flags which entries have one, though the stream names and contents are not extracted.
 8. **`HardLinkCount` above 1 means the same content is reachable by several paths.**
-   The entry has one `$FILE_NAME` per link [1], and `FullPath` reports one of them.
+   Not necessarily two places: the 8.3 name counts as a link too, so an ordinary file
+   with a long and a short name shows `2`. `FullPath` reports one of the paths.
 9. **Metadata files appear as ordinary rows.** `$MFT`, `$LogFile`, `$Bitmap` and the
    rest occupy the first entries (1.1) and are recognisable by name and by a
    `ParentRecordNumber` of 5, the root.
@@ -194,18 +212,19 @@ One file, one row per MFT entry: `mft_records.csv`.
 
 `usnjrnl_parser` joins to this file directly: when the `mft` collector is part of the
 run, the journal's rows are enriched with the matching MFT record's name, path,
-sizes and timestamps.
+sizes and timestamps — where the entry still belongs to the same file.
 
 ## 4. Timestamps
 
 All eight timestamp columns are RFC3339 in **UTC**, taken from the artifact without
 conversion — every one is a FILETIME [1], which is UTC where NTFS stores it. A blank
-cell means the field was zero or the attribute was absent.
+cell means the field was zero, before 1970, or the attribute was absent.
 
 ## 5. Verification status
 
-Verified against `$MFT` files collected from real Windows 10 NTFS volumes, across
-multiple drives in one run.
+Verified against `$MFT` files collected from real Windows 10 and Windows 11 NTFS volumes,
+across multiple drives in one run: 1,256,853 and 1,083,873 rows. Volumes with 4096-byte
+records (4 KiB-sector disks) are supported but have not been tested on a real one.
 
 Limits worth stating:
 
@@ -214,8 +233,9 @@ Limits worth stating:
   how many links exist but the other paths are not enumerated.
 - **Alternate data streams are flagged, not extracted.** Column 26 says a named
   `$DATA` attribute exists; its name and content are not in the output.
-- **`$MFT` is read from the collected copy only.** There is no fallback to the live
-  volume: if the run does not hold the artifact, the module reports *skipped*.
+- **Where `$MFT` is read from.** With `--input`, or when the collector is part of the run, only the collected copy is
+  read and a missing one is reported as *skipped*. When the analyzer is selected on a live
+  host without its collector, it reads the live volume.
 
 ## 6. References
 

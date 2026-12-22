@@ -56,10 +56,11 @@ it — deferred deletion, or Safe Mode execution.
 
 **Tyto reads more locations than the four Microsoft documents**, because persistence
 uses all of them. Per machine: `Run`, `RunOnce`, `Policies\Explorer\Run`,
-`Explorer\StartupApproved\Run` and `Run32`, plus the `Wow6432Node` variants of `Run`
-and `RunOnce` for 32-bit entries on a 64-bit host. Per user, enumerated from every
-`S-1-5-21-*` hive loaded under `HKEY_USERS`: `Run`, `RunOnce`,
-`Policies\Explorer\Run` and `Explorer\StartupApproved\Run`.
+`Explorer\StartupApproved\Run`, `Run32` and `StartupFolder`, plus the `Wow6432Node` variants of `Run`
+and `RunOnce` for 32-bit entries on a 64-bit host. Per user, the same list in
+every hive loaded under `HKEY_USERS`: local, domain and Entra ID accounts, and the service
+accounts. **A user who is not logged on has no loaded hive** and no rows here; their
+`NTUSER.DAT` is collected by the `registry` module.
 
 ### 1.3 Startup folders
 
@@ -93,8 +94,8 @@ structurally — the refusal is in the pipeline, not a runtime check.
 | # | Column | Meaning |
 |---|---|---|
 | 1 | `Location` | the full registry key the entry was found in — machine or per-SID (1.2) |
-| 2 | `EntryName` | the value name; an `!` or `*` prefix is meaningful (1.2) |
-| 3 | `Command` | the command line the entry runs |
+| 2 | `EntryName` | the value name, or `(default)`; an `!` or `*` prefix is meaningful (1.2) |
+| 3 | `Command` | the command line the entry runs, as stored — variables such as `%APPDATA%` are not expanded. For `StartupApproved` keys, the raw bytes in decimal |
 
 ### 2.2 `startup_folder.csv`
 
@@ -131,11 +132,12 @@ structurally — the refusal is in the pipeline, not a runtime check.
 | 4 | `LastRunTimeUTC` | when it last ran | it has never run |
 | 5 | `NextRunTimeUTC` | when it is due next | disabled, or no future trigger |
 | 6 | `LastTaskResult` | the exit code of the last run; `0` is success | it has never run |
-| 7 | `Author` | who registered the task | not recorded |
-| 8 | `RunLevel` | `Highest` means it runs elevated | not recorded |
-| 9 | `Description` | the task's description | not set |
-| 10 | `Actions` | what the task does — the command and arguments |  no actions defined |
-| 11 | `Triggers` | the **class names** of its triggers, e.g. `MSFT_TaskLogonTrigger`, `\|`-separated — see note 5 | no triggers defined |
+| 7 | `Author` | who registered the task, as the task itself claims | not recorded |
+| 8 | `RunAs` | the user or group the task runs as | not recorded |
+| 9 | `RunLevel` | `Highest` means it runs elevated | not recorded |
+| 10 | `Description` | the task's description | not set |
+| 11 | `Actions` | what the task does, `\|`-separated: the command and arguments, or `COM {<class id>} <data>` for a task that runs a COM class (note 11) | no actions defined |
+| 12 | `Triggers` | the **class names** of its triggers, e.g. `MSFT_TaskLogonTrigger`, `\|`-separated — see note 5 | no triggers defined |
 
 ### Reading it
 
@@ -143,7 +145,7 @@ structurally — the refusal is in the pipeline, not a runtime check.
    user the persistence belongs to; `Policies\Explorer\Run` is a policy-driven path
    that ordinary software does not use; a `Wow6432Node` entry is a 32-bit program on a
    64-bit host.
-2. **`StartupApproved\Run` is not a Run key.** It records the *enabled or disabled*
+2. **The `StartupApproved` keys are not Run keys.** It records the *enabled or disabled*
    state Windows keeps for Startup entries, so a row from that location is metadata
    about another entry rather than a command in its own right.
 3. **`PathName` in `services.csv` includes arguments.** A service pointing at
@@ -177,6 +179,9 @@ structurally — the refusal is in the pipeline, not a runtime check.
     hold the same Run keys as they were at collection time, and the
     [USN journal](USN-Journal.md) can show a Startup folder file that has since been
     deleted.
+11. **A COM action hides its program.** The class ID names a DLL registered under
+    `HKCR\CLSID\{…}\InprocServer32`. About half the tasks on a stock Windows install are
+    like this, which is why it is a good place to hide one.
 
 ---
 
@@ -214,6 +219,8 @@ Limits worth stating:
 - **`Triggers` carries class names only** (note 5).
 - **No signature verification.** No column says whether an image is signed or who
   signed it.
+- **A section that fails is named in the run's warnings.** An empty CSV without a warning
+  means there was nothing to list.
 - **Live-only** (1.4). An offline analysis run produces none of these files.
 
 ## 6. References

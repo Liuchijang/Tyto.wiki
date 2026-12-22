@@ -39,15 +39,20 @@ Each entry begins with a 20-byte header, then the descriptor: [1]
 |---|---|
 | 0 | security descriptor hash |
 | 4 | security descriptor identifier |
-| 12 | the entry's own offset within `$SDS` |
-| 20 | the entry's size |
-| 24 | the security descriptor data |
+| 8 | the entry's own offset within `$SDS`, 8 bytes |
+| 16 | the entry's size, header included |
+| 20 | the security descriptor data |
 
-followed by 16-bit alignment padding. [1]
+padded to a 16-byte boundary. (Offsets as *measured* on real streams.)
 
 The header carrying the entry's *own* offset is what makes the stream walkable and
-self-checking: a header whose recorded offset disagrees with where the entry was
-actually found is a misaligned read.
+self-checking. Tyto accepts an entry only when that offset is right and the hash matches
+the descriptor. Blocks are not cleared before reuse, so the space after the last entry
+holds fragments that look like headers.
+
+**The stream holds everything twice.** Each 256 KiB of entries is followed by a 256 KiB
+copy of them. Tyto reports each descriptor once and uses the copy only when the primary is
+damaged.
 
 ### 1.3 What a security descriptor holds
 
@@ -82,7 +87,7 @@ directory was deliberately broken for these objects.
 |---|---|
 | On the host | `$Secure:$SDS` on every fixed volume |
 | Collector | `secure_sds` (category `ntfs`) |
-| In the run | `ntfs/<drive>/$Secure_$SDS` |
+| In the run | `ntfs/$Secure_SDS_<drive>` |
 | Privilege | Administrator to collect; parsing a collected run needs none |
 | Analyzer | `secure_sds_parser` (offline-capable) |
 | Output | `Analyzer/secure_sds_parser/secure_sds_entries.csv` |
@@ -94,13 +99,13 @@ drive is collected.
 
 ## 2. Tyto results
 
-One file, one row per `$SDS` entry: `secure_sds_entries.csv`.
+One file, one row per descriptor: `secure_sds_entries.csv`.
 
 | # | Column | Meaning | Blank when |
 |---|---|---|---|
 | 1 | `Drive` | the volume the stream came from | never |
-| 2 | `StreamOffset` | where in `$SDS` this entry was actually found | never |
-| 3 | `HeaderOffsetValue` | the offset the entry's own header records (1.2) — compare with column 2 | never |
+| 2 | `StreamOffset` | where in `$SDS` this entry was read | never |
+| 3 | `HeaderOffsetValue` | the offset the entry's own header records (1.2) | never |
 | 4 | `EntryLength` | the entry's size from its header | never |
 | 5 | `SecurityId` | the security descriptor identifier — **the join key to every file** (1.1) | never |
 | 6 | `Hash` | the descriptor hash from the header, in hex | never |
@@ -109,18 +114,18 @@ One file, one row per `$SDS` entry: `secure_sds_entries.csv`.
 | 9 | `OwnerSID` | the owner, e.g. `S-1-5-18` (Local System) or `S-1-5-32-544` (Administrators) | the descriptor carries no owner |
 | 10 | `GroupSID` | the primary group | the descriptor carries no group |
 | 11 | `DACLPresent` | whether a DACL is present | never |
-| 12 | `DACLSize` | size of the DACL in bytes | no DACL |
-| 13 | `DACLEntryCount` | number of ACEs in the DACL | no DACL |
+| 12 | `DACLSize` | size of the DACL in bytes | never — `0` with no DACL |
+| 13 | `DACLEntryCount` | number of ACEs in the DACL | never — `0` with no DACL |
 | 14 | `SACLPresent` | whether a SACL is present | never |
-| 15 | `SACLSize` | size of the SACL in bytes | no SACL |
-| 16 | `SACLEntryCount` | number of ACEs in the SACL | no SACL |
+| 15 | `SACLSize` | size of the SACL in bytes | never — `0` with no SACL |
+| 16 | `SACLEntryCount` | number of ACEs in the SACL | never — `0` with no SACL |
 
 ### Reading it
 
 1. **`SecurityId` is why this file exists.** On its own the table is an inventory of
    permission sets. Joined to `SecurityId` in
-   the [USN journal](USN-Journal.md) output, it tells you the owner and the DACL
-   shape of the file each journal record is about.
+   [$MFT](MFT.md), on the same drive, it tells you the owner and the DACL shape of
+   every file. *Measured on two C: volumes:* every identifier in use was found here.
 2. **A row is not a file, and the counts are not file counts** (1.1). One row can
    describe thousands of objects; a volume's whole descriptor table is a few thousand
    rows.
@@ -130,8 +135,9 @@ One file, one row per `$SDS` entry: `secure_sds_entries.csv`.
    distinguished by columns 11 and 13 together.
 4. **`ControlFlags` containing `DACL_PROTECTED` marks broken inheritance** (1.3), which
    is how permissions get set that do not match the surrounding directory tree.
-5. **Compare columns 2 and 3.** They should be equal. A disagreement means the walk
-   landed somewhere the stream did not intend, which invalidates the rows around it.
+5. **Columns 2 and 3 are normally equal.** Column 2 is exactly 262,144 higher when the
+   primary entry was damaged and the row came from the copy (1.2). A descriptor damaged in
+   both places gets no row, and the run reports how many there were.
 6. **`OwnerSID` is a raw SID and is not resolved to a name.** Well-known SIDs are
    recognisable by sight (`S-1-5-18` Local System, `S-1-5-32-544` Administrators); a
    user SID needs the `SAM` hive or the profile list to resolve, which this analyzer
@@ -146,8 +152,7 @@ One file, one row per `$SDS` entry: `secure_sds_entries.csv`.
 
 | Shared value | Also appears in |
 |---|---|
-| `SecurityId` | `usnjrnl_parser`'s `SecurityId` — the direct join to file activity |
-| `SecurityId` | `$MFT` entries carry the same identifier in `$STANDARD_INFORMATION` [1], though `mft_parser` does not currently emit it as a column — see section 5 |
+| `SecurityId` + `Drive` | `mft_parser`'s `SecurityId` — the direct join to files. The column of the same name in `usnjrnl_parser` is always `0` |
 | `OwnerSID` | the `Username`/SID columns of the per-user registry artifacts, and the profile list |
 | `Drive` | `mft_parser`, `usnjrnl_parser` |
 
@@ -155,12 +160,12 @@ One file, one row per `$SDS` entry: `secure_sds_entries.csv`.
 
 **This artifact carries no timestamps.** A security descriptor records state, not
 events. When a file's permissions changed is in the [USN journal](USN-Journal.md), as a
-record with the `SecurityChange` reason flag.
+record with the `SECURITY_CHANGE` reason flag.
 
 ## 5. Verification status
 
-Verified against `$Secure:$SDS` streams collected from real Windows 10 NTFS volumes
-across multiple drives.
+Verified against `$Secure:$SDS` streams collected from real Windows 10 and Windows 11 NTFS volumes
+across multiple drives; all 33,064 entries examined pass the hash check.
 
 Limits worth stating:
 
@@ -170,11 +175,9 @@ Limits worth stating:
 - **`$SII` and `$SDH` are not parsed.** They are indexes into `$SDS`, and `$SDS`
   carries the identifier in its own entry header (1.2), so the identifier-to-descriptor
   mapping is available without them.
-- **`mft_parser` does not emit the per-file security identifier**, so joining a
-  descriptor to its files goes through `usnjrnl_parser` today. The field exists in
-  `$STANDARD_INFORMATION` [1] and could be added.
-- **The stream is read from the collected copy only.** There is no fallback to the live
-  volume: if the run does not hold the artifact, the module reports *skipped*.
+- **Where the stream is read from.** With `--input`, or when the collector is part of the run, only the collected copy is
+  read and a missing one is reported as *skipped*. When the analyzer is selected on a live
+  host without its collector, it reads the live volume.
 
 ## 6. References
 

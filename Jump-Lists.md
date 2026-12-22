@@ -42,7 +42,8 @@ contains: [1]
 
 The `DestList` header records the format version, the number of entries, the number of
 pinned entries, and a last-entry number. [1] Documented format versions are **1**
-(Windows 7), **3** and **4** (Windows 10). [1]
+(Windows 7), **3** and **4** (Windows 10). [1] *Measured:* a Windows 11 host wrote version
+**6**, with the same entry layout.
 
 Each version-2-or-later entry holds, at these offsets: [1]
 
@@ -96,7 +97,7 @@ follows:
 | | Why |
 |---|---|
 | A custom destinations file with no footer at the end is parsed, not rejected | JLECmd reports an invalid signature. Windows writes these files through a `.temp` beside them and those linger; *measured on a real Recent folder*, the leftover `.temp` files held more embedded links than the finished files did |
-| `Rank` is read as the integer it is | JLECmd reads those four bytes as a float. *Measured:* the field held small integers in most category chunks and read as `0.0` in all of them as a float — what JLECmd prints for a `Rank` of 1 is the denormal `4e-45` |
+| There is no `Rank` column | JLECmd reads one from every category. Those bytes are the category count in the file header, which occurs once, so for later categories it reads unrelated data. `CategoryType` reports what the category header does hold |
 | No `SourceCreated` / `SourceModified` / `SourceAccessed` columns | Those are the jump list *file's* own MAC times, which on a collected artifact record when Tyto copied it. The DestList already carries a per-entry `LastModifiedUTC`, which is the sharper fact |
 
 ---
@@ -126,13 +127,13 @@ and an empty one is a real answer rather than a gap.
 | 3 | `Kind` | `automatic` or `custom` | never |
 | 4 | `AppId` | the application identifier from the file name (1.1) | never |
 | 5 | `AppIdDescription` | the application that identifier is known to belong to | the identifier is not in the lookup table — see note 2 |
-| 6 | `DestListVersion` | DestList format version: `1`, `3` or `4` (1.2) | a custom destinations file, which has no DestList |
-| 7 | `EntryCount` | number of entries the DestList header declares | as above |
+| 6 | `DestListVersion` | DestList format version: `1`, `3`, `4` or `6` (1.2); `0` when the file has no DestList | a custom destinations file, or an unreadable file |
+| 7 | `EntryCount` | number of entries read from the DestList | as above |
 | 8 | `PinnedCount` | number of pinned entries the header declares | as above |
 | 9 | `LastUsedEntryNumber` | the header's last-entry number | as above |
-| 10 | `LnkCount` | how many link bodies were actually read from the file | never |
-| 11 | `OrphanStreams` | streams present in the container that no DestList entry references | a custom destinations file |
-| 12 | `Notes` | anything worth saying about this file — trailing bytes after the last footer, a stream that would not parse | nothing to say |
+| 10 | `LnkCount` | how many link bodies were read from the file | an unreadable file |
+| 11 | `OrphanStreams` | how many entry streams no DestList entry references. Streams that are not named by an entry number are listed in `Notes` instead | a custom destinations file, or an unreadable file |
+| 12 | `Notes` | anything worth saying about this file — a category with no footer, fewer links than declared, an extra stream, or why the file could not be read | nothing to say |
 
 ### 2.2 `jumplist_automatic.csv`
 
@@ -144,14 +145,14 @@ and an empty one is a real answer rather than a gap.
 | 4 | `AppIdDescription` | resolved application name | not in the lookup table |
 | 5 | `DestListVersion` | DestList format version | never |
 | 6 | `MRU` | the entry's position in the DestList order, `0` first | never |
-| 7 | `EntryNumber` | the entry's own number, which also names its LNK stream in hex (1.2) | never |
+| 7 | `EntryNumber` | the entry's own number in lowercase hex, which is the name of its LNK stream (1.2) | never |
 | 8 | `Path` | the path recorded in the DestList entry itself | the entry carried none |
 | 9 | `LastModifiedUTC` | the entry's last modification time (offset 100) — **when this application last recorded this file being opened** | the field is zero |
 | 10 | `DroidCreatedUTC` | the timestamp inside the entry's file droid | no droid, or not a version 1 UUID |
 | 11 | `Hostname` | the hostname the entry records (offset 72) | the field is empty |
 | 12 | `MacAddress` | MAC address from the entry's file droid | no droid, or a randomly generated node (see [Shell link columns](Shell-Link-Columns.md), note 5) |
-| 13 | `InteractionCount` | the entry field at offset 112, which the format description marks as unknown | never |
-| 14 | `AccessCount` | the entry field at offset 116, marked unknown, "access count?" [1] | never |
+| 13 | `InteractionCount` | the entry field at offset 116, which the format description marks as unknown; `0` on version 1, which has no such field | never |
+| 14 | `AccessCount` | the entry field at offset 96, a 32-bit float: a score Windows keeps, not a whole number of opens | never |
 | 15 | `PinStatus` | `-1` unpinned, `0` or greater pinned [1] | never |
 | 16 | `HasPropertyStore` | whether the entry carried a serialized property store after the record (see note 3) | never |
 | 17–20 | `FileDroid`, `FileBirthDroid`, `VolumeDroid`, `VolumeBirthDroid` | the four droid GUIDs (1.2) | the entry has none |
@@ -167,9 +168,9 @@ and an empty one is a real answer rather than a gap.
 | 2 | `SourceFile` | file name as collected | never |
 | 3 | `AppId` | application identifier | never |
 | 4 | `AppIdDescription` | resolved application name | not in the lookup table |
-| 5 | `CategoryIndex` | position of the category in the file, `0` upward | never |
+| 5 | `CategoryIndex` | position of the category in the file, `0` upward. Categories without links are counted, so numbers can be skipped | never |
 | 6 | `CategoryName` | the name string of a type-0 custom category (1.3) | the category is a known category or user tasks, which carry no name |
-| 7 | `Rank` | the category's rank field, read as an integer (1.4) | never |
+| 7 | `CategoryType` | `Custom`, `Tasks`, or for a known category `Frequent`, `Recent` or `Known(<n>)` (1.3) | the bytes there are not a category header and the links were only carved |
 | 8 | `FooterTerminated` | whether this category ended with the `0xbabffbab` footer | never |
 | 9 | `LnkIndex` | position of the link inside its category | never |
 | 10 | `LnkBytes` | size of the link body | never |
@@ -194,7 +195,7 @@ and an empty one is a real answer rather than a gap.
    after the first entry that does carry a store. The column tells you when that
    happened.
 4. **Two invariants hold exactly on real data, and are worth checking.** The number of
-   entries walked equals the header's `EntryCount`, and every entry's LNK stream is
+   entries walked equals the count in the header, and every entry's LNK stream is
    named by its `EntryNumber` in lowercase hex. `OrphanStreams` above zero in
    `jumplist_files.csv` means the container held link bodies that no entry claims.
 5. **`Hostname` is per entry, not per file.** *Measured:* an entry naming a different
@@ -215,7 +216,6 @@ and an empty one is a real answer rather than a gap.
 |---|---|
 | `TargetIDAbsolutePath`, `LocalPath` | `recentfiles_parser` — the same documents from the shell's and Office's own Recent folders |
 | `VolumeSerialNumber`, `TargetMFTEntryNumber` | `mft_parser`, `usnjrnl_parser`, `prefetch_volumes.csv` |
-| `AppId` | `amcache_shortcuts.csv` and the `startup_folder` output of `autoruns`, for the application itself |
 | `User` | every other per-user artifact: `userassist_parser`, `recentdocs_parser`, `runmru_parser`, the browser parsers |
 
 ## 4. Timestamps
@@ -229,8 +229,10 @@ time (1.4).
 
 ## 5. Verification status
 
-**Only DestList version 4 has been verified against real artifacts.** Versions 1 and 3
-are implemented as JLECmd has them and are covered only by synthetic fixtures.
+**DestList versions 4 and 6 have been verified against real artifacts**, version 6 on one
+Windows 11 host (33 files, 10,857 entries). Versions 1 and 3 are implemented as JLECmd has
+them and are covered only by synthetic fixtures. The custom kind was checked on one
+Windows 10 host: all 28 finished files parse to their last byte.
 
 Two format details were measured wrong first and are worth knowing as limits:
 

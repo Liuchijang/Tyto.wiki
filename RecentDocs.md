@@ -67,14 +67,14 @@ Hives are parsed from the file, never mounted. The live registry is read only wh
 
 One file, one row per MRU entry.
 
-| # | Column | Meaning | Blank or `N/A` when |
+| # | Column | Meaning | Blank when |
 |---|---|---|---|
 | 1 | `Username` | the profile directory the hive came from | never |
 | 2 | `HiveSource` | `NTUSER.DAT` for a collected hive, `LiveNTUSER` when read from the running registry | never |
 | 3 | `KeyPath` | full key path inside the hive, e.g. `…\Explorer\RecentDocs\.docx` | never |
 | 4 | `Extension` | the last component of column 3: `RecentDocs` for the root list, otherwise the extension or `Folder` | never |
 | 5 | `ValueName` | the value's own name — a slot number, not a rank | never |
-| 6 | `MRUPosition` | the entry's position in `MRUListEx`: `0` is most recently used | `N/A` when the ordering value does not list this slot |
+| 6 | `MRUPosition` | the entry's position in `MRUListEx`: `0` is most recently used | blank when the ordering value does not list this slot |
 | 7 | `EntryName` | the file or folder name from the entry's string part | row is omitted entirely if this cannot be read |
 | 8 | `KeyLastWriteTimestamp` | last write time of the key the entry lives in | never |
 
@@ -84,7 +84,7 @@ Rows are sorted by user, then key path, then `MRUPosition`.
 
 1. **Sort by `MRUPosition`, not by `ValueName`.** Position `0` in a given key is the
    most recent thing the user opened of that type (1.2). A row whose `MRUPosition` is
-   `N/A` is a leftover slot that the current ordering value no longer references —
+   blank is a leftover slot that the current ordering value no longer references —
    still evidence the entry existed, but with no place in the order.
 2. **`KeyLastWriteTimestamp` dates the key, so it dates only position `0` usefully.**
    Every row from one key carries the same value. Combined with `MRUPosition: 0` it
@@ -120,13 +120,19 @@ only timestamp this artifact carries: individual MRU entries hold no time of the
 
 ## 5. Verification status
 
-Verified against real collected `NTUSER.DAT` hives from Windows 10 hosts, which use
+Verified against real collected `NTUSER.DAT` hives from Windows 10 and Windows 11 hosts, which use
 `MRUListEx` with the String-and-Shell-Item entry data.
 
 Two deliberate limits: **the shell item half of each entry is not decoded**, so
 `EntryName` is the string half only; and **`MRUList`-style ordering (Windows 2000/XP)
 is not used for the position column** — those keys still yield rows, with `MRUPosition`
-reported as `N/A`.
+left blank.
+
+A user's hive that cannot be read is named in the run's warnings.
+
+- **Transaction logs are collected but not replayed.** When the hive was copied with
+  changes still pending in its `.LOG1`/`.LOG2`, the run warns that the newest entries may
+  be missing.
 
 ## 6. References
 

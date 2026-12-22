@@ -19,8 +19,8 @@ programs, services, Windows applications and network connections" [1]. It lives 
 C:\Windows\System32\sru\SRUDB.dat
 ```
 
-and is an **Extensible Storage Engine (ESE)** database [1] — the same engine behind
-`Amcache.hve`'s cousins and Exchange, not a registry hive.
+and is an **Extensible Storage Engine (ESE)** database [1] — the engine Exchange and Active Directory also use —
+not a registry hive.
 
 Two properties make it unusually valuable in an investigation:
 
@@ -121,6 +121,7 @@ handful of rows.
 | `srum_network_connectivity_usage.csv` | when the machine was connected to which network |
 | `srum_energy_usage.csv`, `srum_energy_usage_long_term.csv` | battery and energy counters |
 | `srum_push_notification_data.csv` | notification type, payload size, network type |
+| `srum_vfuprov.csv`, `srum_energy_estimation_provider.csv`, `srum_tagged_energy_provider.csv` | providers whose main value Tyto does not decode (2.6) |
 | `srum_<guid>.csv` | any provider the run could not name (1.3) |
 
 ### 2.1 The columns every table shares
@@ -181,12 +182,55 @@ per bucket.
 
 This is the table that answers "was this machine on that network, and when".
 
-### 2.5 The remaining tables
+### 2.5 `srum_application_timeline.csv`
 
-`srum_application_timeline.csv` (46 columns) carries per-application in-focus,
-user-input and render counters; `srum_energy_usage*.csv` carry battery and charge
-counters; `srum_push_notification_data.csv` carries notification type, payload size and
-network type. All of them begin with the six shared columns.
+46 columns, one row per application per period. Column names are Windows' own; Microsoft
+does not document them, so the meanings below are read from the names and the values.
+
+| # | Column | Meaning |
+|---|---|---|
+| 1–6 | — | the shared columns |
+| 7 | `Flags` | raw flags |
+| 8 | `EndTimeUTC` | when the period ended |
+| 9–10 | `DurationMS`, `SpanMS` | two lengths Windows records for the period, in milliseconds. Either can be the larger one, and Tyto reports them as stored |
+| 11 | `TimelineEnd` | the end of the period as a raw counter |
+| 12–22, 43, 44 | `InFocusTimeline`, `UserInputTimeline`, `CompRenderedTimeline`, `CompDirtiedTimeline`, `CompPropagatedTimeline`, `AudioInTimeline`, `AudioOutTimeline`, `CpuTimeline`, `DiskTimeline`, `NetworkTimeline`, `MBBTimeline`, `DisplayRequiredTimeline`, `KeyboardInputTimeline` | bitmaps of activity across the period, as the raw integer. Tyto does not decode the bits |
+| 23–30, 42, 45, 46 | `InFocusS`, `PSMForegroundS`, `UserInputS`, `CompRenderedS`, `CompDirtiedS`, `CompPropagatedS`, `AudioInS`, `AudioOutS`, `DisplayRequiredS`, `KeyboardInputS`, `MouseInputS` | the same activities as **seconds**. `InFocusS`, `UserInputS`, `KeyboardInputS` and `MouseInputS` are the ones that show a person at the machine; `AudioInS` shows a microphone in use |
+| 31–36 | `Cycles`, `CyclesBreakdown`, `CyclesAttr`, `CyclesAttrBreakdown`, `CyclesWOB`, `CyclesWOBBreakdown` | CPU cycles, raw |
+| 37–41 | `DiskRaw`, `NetworkTailRaw`, `NetworkBytesRaw`, `MBBTailRaw`, `MBBBytesRaw` | disk, network and mobile-broadband counters, raw |
+
+**A blank cell means Windows recorded none of that activity for the period.** That is
+the usual case: *measured on two real databases*, `InFocusS` is filled on about 1% of
+rows.
+
+### 2.6 The remaining tables
+
+All begin with the six shared columns.
+
+**`srum_energy_usage.csv`** — battery state: `EventTimestampUTC`, `StateTransition`,
+`DesignedCapacity`, `FullChargedCapacity`, `BatteryChargeLevel`, `CycleCount`,
+`ConfigurationHash`, `BatteryCount`, `BatteryChargeLimited`.
+
+**`srum_energy_usage_long_term.csv`** — time on mains and on battery: `ActiveAcTime`,
+`CsAcTime`, `ActiveDcTime`, `CsDcTime`, `ActiveDischargeTime`, `CsDischargeTime` in
+seconds, each followed by a readable copy (`ActiveAcTimeDuration`,
+`CsAcTimeDuration`, `ActiveDcTimeDuration`, `CsDcTimeDuration`,
+`ActiveDischargeTimeDuration`, `CsDischargeTimeDuration`); then `ActiveEnergy`,
+`CsEnergy`, `DesignedCapacity`, `FullChargedCapacity`, `CycleCount`,
+`ConfigurationHash`. All zero on a machine without a battery.
+
+**`srum_push_notification_data.csv`** — `NotificationType`, `PayloadSize`, `NetworkType`.
+
+**`srum_vfuprov.csv`** — `Flags`, `StartTimeUTC`, `EndTimeUTC` and `Usage`, an undecoded
+value in hex. The start and end times are what it offers: a period per application.
+
+**`srum_energy_estimation_provider.csv`** (`BinaryData`) and
+**`srum_tagged_energy_provider.csv`** (`Metadata`, `Energy Data`, `Tag`) — undecoded
+values.
+
+**Windows 11 adds columns** to some tables: `WakeCount` in `srum_network_data_usage.csv`,
+`ConnectionType` in the notification table, `BatteryCount` and `BatteryChargeLimited` in
+the long-term energy table.
 
 ### Reading it
 
@@ -238,7 +282,7 @@ Every timestamp column is RFC3339 in **UTC**.
 
 Two encodings appear in the same database and are handled differently: the `TimeStamp`
 column (reported as `SrumEntryCreationUTC`) is an ESE `DateTime`, which the reader hands
-back already decoded, while several other columns hold a Windows FILETIME as a 64-bit
+back rounded to the millisecond, while several other columns hold a Windows FILETIME as a 64-bit
 integer and are decoded as such. Getting that distinction wrong yields either an epoch
 date or a six-digit year, so the two sets are listed explicitly in the code rather than
 inferred.
@@ -248,7 +292,12 @@ its duration.
 
 ## 5. Verification status
 
-Verified against real `SRUDB.dat` databases from Windows 10 hosts. The provider names
+Verified against real `SRUDB.dat` databases from Windows 10 and Windows 11 hosts. The two
+store their pages differently, and versions of Tyto before 2.3 could not read the Windows
+11 form at all: `srum_parser` failed there. They also reported `SrumEntryCreationUTC` one
+second early on most rows.
+
+ The provider names
 in 1.3 were each confirmed against a real database by their column sets rather than
 taken on trust, because a wrong provider label on a CSV is worse for an analyst than a
 raw GUID.
@@ -259,6 +308,11 @@ Limits worth stating:
   (note 9).
 - **`SruDbIdMapTable` is not exported as a CSV.** Every provider row already carries
   its resolved values, so the map would be redundant.
+- **A damaged page or record is skipped and counted.** The table's CSV holds the rest and
+  the run warns how much was lost.
+- **Rows deleted but not yet erased are included.** ESE marks a record deleted and clears
+  it later; one that is still readable is reported like any other.
+- **`L2ProfileName` can be `profile <n>`** when the run holds no matching Wi-Fi profile.
 - **ESE internal tables are skipped** — `MSysObjects` and the rest are database
   bookkeeping.
 - **Column meanings beyond the shared six come from the column names Windows itself

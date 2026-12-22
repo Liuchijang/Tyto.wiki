@@ -113,7 +113,7 @@ is the file that says whether a persistence mechanism exists.
 
 | # | Column | Meaning | Blank when |
 |---|---|---|---|
-| 1 | `ConsumerType` | the consumer class the binding names, e.g. `CommandLineEventConsumer` (1.1) | the reference carried none |
+| 1 | `ConsumerType` | the consumer class the binding names, e.g. `CommandLineEventConsumer` (1.1) | the reference carried none, or the class name does not end in `EventConsumer`. A custom consumer class is possible, so check `StoreOffset` by hand |
 | 2 | `ConsumerName` | the consumer instance's name | as above |
 | 3 | `FilterName` | the filter instance's name | the binding names no filter |
 | 4 | `FilterQuery` | the filter's WQL query, joined in from the carved filter — **what triggers this** | the filter record was not found in the store |
@@ -172,8 +172,9 @@ usual set is worth noticing because subscriptions can be placed anywhere.
    consumer** — the built-in SCM subscription (`SCM Event Log Filter` bound to
    `SCM Event Log Consumer`, an `NTEventLogEventConsumer` querying
    `MSFT_SCMEventLogEvent`). *Measured on a real store, with no false positives across
-   the whole file.* **Anything beyond that baseline warrants investigation.** This is
-   the artifact where a second row is the finding.
+   the whole file.* **Anything beyond that baseline warrants investigation.** Management
+   software can add its own: a host run by Configuration Manager (SCCM) has more than
+   one, so compare with a known-good machine of the same kind.
 2. **`ConsumerType` tells you the severity immediately.** `NTEventLogEventConsumer`
    writes a log entry. `CommandLineEventConsumer` and `ActiveScriptEventConsumer`
    **run code**, as SYSTEM, whenever the filter matches [2].

@@ -99,10 +99,10 @@ One file, one row per cache entry: `shimcache_entries.csv`.
 | # | Column | Meaning | Blank or `N/A` when |
 |---|---|---|---|
 | 1 | `LastModifiedUTC` | the file's own `$STANDARD_INFORMATION` last-modified time as cached by Windows [2] | blank — the format does not carry it, or the entry has no value |
-| 2 | `LastUpdateUTC` | when the cache entry itself was updated | blank — only the XP format carries this field (1.2) |
+| 2 | `LastUpdateUTC` | when the cache entry itself was updated | always blank — only the XP format carries this field (1.2), and Tyto does not parse that format |
 | 3 | `Path` | the path Windows cached, with the `\??\` device prefix removed | `N/A` if the entry carried none |
-| 4 | `FileSize` | file size recorded in the entry | `N/A` — only the XP format carries it (1.2) |
-| 5 | `ExecFlag` | the insertion flag that Mandiant describes as the process execution flag: `true` when the bit is set | `N/A` — the format has no such field (8.0 and later) |
+| 4 | `FileSize` | file size recorded in the entry | `N/A` — reported only for a Vista/2003-format cache whose entries hold sizes |
+| 5 | `ExecFlag` | the insertion flag that Mandiant describes as the process execution flag: `True` when the bit is set, `False` otherwise | `N/A` — the format has no such field (Windows 10 and later) |
 | 6 | `ControlSet` | which control set in the hive this entry came from, e.g. `ControlSet001` | `N/A` if unknown |
 | 7 | `Format` | the format that was detected: `Windows10+`, `Windows10`, `Windows8.1`, `Windows8`, `Windows7-32`, `Windows7-64`, `Vista/2003-32`, `Vista/2003-64` | `N/A` if undetected |
 | 8 | `EntryPosition` | index of the entry inside the cache, `0` at the top | never |
@@ -153,13 +153,21 @@ hive key's own last-write time describes the whole cache, not a row.
 
 ## 5. Verification status
 
-The Windows 10 format is the one verified against real collected hives. The Vista,
+The Windows 10 and later format is the one verified against real collected hives, from
+Windows 10 and Windows 11 hosts. The Vista,
 Server 2003, 7, 8.0 and 8.1 formats are implemented from the published structure
 descriptions [2] and are not confirmed against real artifacts of those versions.
 
 **The XP format is not supported.** A cache with the `0xdeadbeef` signature is
-reported as a parse error rather than parsed, so an XP or Server 2003 hive yields no
-rows.
+reported as a parse error rather than parsed, so an XP hive yields no rows.
+
+**A damaged cache is reported as short.** Entries follow each other without an index, so
+one that will not decode ends the list. The rows before it are kept and the run warns how
+much was left unread.
+
+- **Transaction logs are collected but not replayed.** When the hive was copied with
+  changes still pending in its `.LOG1`/`.LOG2`, the run warns that the newest entries may
+  be missing.
 
 For the Vista/2003 and Windows 7 formats, 32-bit and 64-bit entry layouts differ and
 nothing in the blob states which applies [2]; Tyto parses both and keeps whichever

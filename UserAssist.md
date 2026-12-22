@@ -93,7 +93,7 @@ assumptions rather than documented facts: [1]
 
 *Measured on real hives:* on a Windows 10 host the overwhelming majority of entries
 sit under the two annotated GUIDs, and the remaining GUIDs each hold a single
-`UEME_CTLSESSION` value and nothing else.
+`UEME_CTLSESSION` value or nothing.
 
 ### 1.5 How Tyto handles it
 
@@ -124,12 +124,12 @@ One file, one row per value under a GUID's `Count` key.
 | 3 | `GUID` | the GUID subkey the entry belongs to, i.e. how the program was started (1.4) | never |
 | 4 | `ValueName` | the value name **as stored** — ROT-13 obfuscated | never |
 | 5 | `DecodedValue` | column 4 with ROT-13 reversed: the program name, path or `UEME_*` category | never |
-| 6 | `RunCount` | number of executions; on the version 3 format the stored +5 offset has been subtracted (1.3) | `0` when the record carries none |
-| 7 | `FocusCount` | version 5 offset 8 — the field commonly read as a focus count (1.3) | `0` on version 3, which has no such field |
-| 8 | `FocusTimeMS` | version 5 offset 12 — the field commonly read as focus time, in milliseconds | `0` on version 3 |
+| 6 | `RunCount` | number of executions; on the version 3 format the stored +5 offset has been subtracted (1.3) | blank for a `Session` or `Unknown` row |
+| 7 | `FocusCount` | version 5 offset 8 — the field commonly read as a focus count (1.3) | blank on version 3, which has no such field, and as above |
+| 8 | `FocusTimeMS` | version 5 offset 12 — the field commonly read as focus time, in milliseconds | as above |
 | 9 | `LastExecutedUTC` | last execution time from the record | blank when the record's FILETIME is 0 — a real and common case |
 | 10 | `KeyLastWriteTimestamp` | last write time of the `Count` key, shared by every row from that key | never |
-| 11 | `Format` | `Vista+` for a 72-byte or larger record, `XP` for 16 bytes or more, `Unknown(<n>)` otherwise | never |
+| 11 | `Format` | `Vista+` for a record of 68 bytes or more, `XP` for 16 bytes or more, `Session` for `UEME_CTLSESSION`, `Unknown(<n>)` otherwise | never |
 
 Rows are sorted by user, then GUID, then decoded value.
 
@@ -144,8 +144,7 @@ Rows are sorted by user, then GUID, then decoded value.
    literal `C:\` misses them.
 2. **A `UEME_*` row is a category marker, not a program.** In particular
    `UEME_CTLSESSION` is a session identifier whose record has a different structure
-   entirely [1]; it still gets a row, and its `RunCount` and timestamps should be
-   ignored.
+   entirely [1]; it still gets a row, with `Format: Session` and no counts.
 3. **`LastExecutedUTC` is blank for a substantial share of rows**, because the
    record's FILETIME is 0. That is the artifact, not a parse failure — and the reason
    the cell is empty rather than `N/A` is that one unconvertible cell makes an importer
@@ -178,7 +177,7 @@ held 0.
 
 ## 5. Verification status
 
-Verified against real collected `NTUSER.DAT` hives from Windows 10 hosts, which use
+Verified against real collected `NTUSER.DAT` hives from Windows 10 and Windows 11 hosts, which use
 the version 5 record — reported as `Format: Vista+`.
 
 The version 3 record, including the −5 counter adjustment, is implemented from the
@@ -189,6 +188,12 @@ description marks the two common meanings as assumptions; and **the `Version` va
 the GUID subkey is not read** — the record shape is chosen by data length instead,
 which is why `Format` can report `Unknown(<n>)` for a record of unexpected size rather
 than guessing at its fields.
+
+A user's hive that cannot be read is named in the run's warnings.
+
+- **Transaction logs are collected but not replayed.** When the hive was copied with
+  changes still pending in its `.LOG1`/`.LOG2`, the run warns that the newest entries may
+  be missing.
 
 ## 6. References
 
